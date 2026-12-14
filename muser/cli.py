@@ -597,3 +597,15 @@ def uid(path: str = typer.Argument(..., help="Image path to hash")):
 
 if __name__ == "__main__":
     app()
+
+
+@app.command("export-replica")
+def export_replica_cmd(
+    src: str = typer.Argument(..., help="Records JSONL file (or dir of *.jsonl)"),
+    out: str = typer.Option(..., "--out", help="Output replica JSONL path (local only)"),
+    runlog: str = typer.Option(None, "--runlog", help="Run-log path (default: <out>.runlog)"),
+):
+    """Write a deterministic JSONL replica of exportable image records (CEN-78). Local only; no upload."""
+    from muser.replica import export_replica
+    s = export_replica(src, out, runlog)
+    typer.echo(f"exported={s['exported']} excluded={s['excluded']} invalid={s['invalid']} unchanged={s['unchanged']}")
