@@ -1,0 +1,127 @@
+{
+ "need": "Stained glass shown flat and front-on, filling the frame: traceable as a pattern",
+ "want": [
+  "79a7f82b6cc3d0f23e106a0fe33c9bc5",
+  "aed2abc798be354e4d7127ff677dee37",
+  "fairytale-transom-stained-glass-window",
+  "tiffany_deer_window",
+  "tiffany_fishpanel2",
+  "ezgif-6-e5828f2e84",
+  "ezgif-4-ce25784dee",
+  "172bf862-a516-47ca-8a9a-e2dabb7541a3",
+  "Screenshot 2024-12-28 at 11.44.44",
+  "Screenshot 2024-12-16 at 10.09.24",
+  "August_Heckscher_house_door_panels"
+ ],
+ "avoid": [
+  "IMG_9080",
+  "0e89579f6080b64add9ebec66e5eeb5a",
+  "TahaneyFinal",
+  "cabbage-rose-night",
+  "Tiffany-Studios-Group-of-lamps",
+  "AriahParkHotelLeadlight",
+  "Laurelton_Hall",
+  "Hôtel_Van_Eetvelde",
+  "il_1588xN.2254260009",
+  "il_1588xN.5456093707",
+  "il_1588xN.2842226443_kr7e"
+ ],
+ "candidates": [
+  "stained glass panel, flat front view, -building exterior, -room interior, -lamp",
+  "stained glass window",
+  "stained glass window close-up",
+  "a stained glass panel photographed straight on",
+  "stained glass pattern",
+  "leaded glass panel design",
+  "stained glass artwork, -lamp, -architecture",
+  "stained glass, -lamp, -building, -room",
+  "stained glass panel product photo on plain background",
+  "stained glass window detail, backlit",
+  "stained glass, -lampshade, -house exterior, -interior design"
+ ],
+ "runs": [
+  {
+   "date": "2026-12-15",
+   "model": "siglip2-b",
+   "k": 40,
+   "best": "stained glass artwork, -lamp, -architecture",
+   "best_score": 1.0,
+   "scores": {
+    "stained glass artwork, -lamp, -architecture": 1.0,
+    "stained glass pattern": 0.95,
+    "stained glass, -lamp, -building, -room": 0.95,
+    "leaded glass panel design": 0.861,
+    "stained glass panel product photo on plain background": 0.817,
+    "stained glass panel, flat front view, -building exterior, -room interior, -lamp": 0.692,
+    "a stained glass panel photographed straight on": 0.622,
+    "stained glass window close-up": 0.565,
+    "stained glass window": 0.444,
+    "stained glass window detail, backlit": 0.44,
+    "stained glass, -lampshade, -house exterior, -interior design": 0.417
+   }
+  },
+  {
+   "date": "2026-12-15",
+   "model": "siglip2-b",
+   "k": 40,
+   "best": "stained glass artwork, -lamp, -architecture",
+   "best_score": 1.0,
+   "scores": {
+    "stained glass artwork, -lamp, -architecture": 1.0,
+    "stained glass, -lamp, -building, -room": 0.992,
+    "stained glass panel product photo on plain background": 0.916,
+    "stained glass pattern": 0.879,
+    "stained glass panel, flat front view, -building exterior, -room interior, -lamp": 0.806,
+    "stained glass, -lampshade, -house exterior, -interior design": 0.706,
+    "leaded glass panel design": 0.653,
+    "a stained glass panel photographed straight on": 0.569,
+    "stained glass window": 0.499,
+    "stained glass window close-up": 0.498,
+    "stained glass window detail, backlit": 0.403
+   }
+  },
+  {
+   "date": "2026-12-15",
+   "model": "siglip2-b",
+   "k": 40,
+   "best": "stained glass artwork, -lamp, -architecture",
+   "best_score": 1.0,
+   "scores": {
+    "stained glass artwork, -lamp, -architecture": 1.0,
+    "stained glass, -lamp, -building, -room": 0.992,
+    "stained glass panel product photo on plain background": 0.916,
+    "stained glass pattern": 0.879,
+    "stained glass panel, flat front view, -building exterior, -room interior, -lamp": 0.806,
+    "stained glass, -lampshade, -house exterior, -interior design": 0.706,
+    "leaded glass panel design": 0.653,
+    "a stained glass panel photographed straight on": 0.569,
+    "stained glass window": 0.499,
+    "stained glass window close-up": 0.498,
+    "stained glass window detail, backlit": 0.403
+   }
+  },
+  {
+   "date": "2026-12-15",
+   "model": "siglip2-b",
+   "k": 40,
+   "best": "stained glass artwork, -lamp, -architecture",
+   "best_match": "blend",
+   "best_score": 1.0,
+   "scores": {
+    "stained glass artwork, -lamp, -architecture": 1.0,
+    "stained glass, -lamp, -building, -room": 0.992,
+    "stained glass panel product photo on plain background": 0.916,
+    "stained glass pattern": 0.879,
+    "stained glass panel, flat front view, -building exterior, -room interior, -lamp": 0.806,
+    "stained glass, -lampshade, -house exterior, -interior design": 0.706,
+    "leaded glass panel design": 0.653,
+    "a stained glass panel photographed straight on": 0.569,
+    "stained glass window": 0.499,
+    "stained glass window close-up": 0.498,
+    "stained glass window detail, backlit": 0.403,
+    "stained glass panel, flat front view, -building exterior, -room interior, -lamp [match all]": 0.401,
+    "stained glass window detail, backlit [match all]": 0.312
+   }
+  }
+ ]
+}

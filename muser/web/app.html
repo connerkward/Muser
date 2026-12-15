@@ -7578,6 +7578,11 @@ function wireWireframeToggle(mv, btn){
   if(!linked) return;
   const box = document.getElementById("q");
   box.value = linked;
+  // &match=all asks for the stricter "every concept present" ranking
+  if(new URLSearchParams(location.search).get("match")==="all"){
+    _matchMode="all";
+    document.querySelectorAll("[data-match]").forEach(b=>b.classList.toggle("on", b.dataset.match==="all"));
+  }
   window.addEventListener("load", ()=>setTimeout(()=>search(), 50));
 })();
 </script>

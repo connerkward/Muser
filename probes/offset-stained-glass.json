@@ -1,0 +1,119 @@
+{
+ "need": "Stained glass seen in its setting or from an offset camera: on a building, in a room, as a lamp",
+ "want": [
+  "IMG_9080",
+  "0e89579f6080b64add9ebec66e5eeb5a",
+  "TahaneyFinal",
+  "cabbage-rose-night",
+  "Tiffany-Studios-Group-of-lamps",
+  "AriahParkHotelLeadlight",
+  "Laurelton_Hall",
+  "Hôtel_Van_Eetvelde",
+  "il_1588xN.2254260009",
+  "il_1588xN.5456093707"
+ ],
+ "avoid": [
+  "79a7f82b6cc3d0f23e106a0fe33c9bc5",
+  "aed2abc798be354e4d7127ff677dee37",
+  "fairytale-transom-stained-glass-window",
+  "tiffany_deer_window",
+  "tiffany_fishpanel2",
+  "ezgif-6-e5828f2e84",
+  "ezgif-4-ce25784dee",
+  "172bf862-a516-47ca-8a9a-e2dabb7541a3",
+  "Screenshot 2024-12-28 at 11.44.44",
+  "Screenshot 2024-12-16 at 10.09.24",
+  "August_Heckscher_house_door_panels"
+ ],
+ "candidates": [
+  "stained glass, architecture, looking up at an angle, -close-up pattern",
+  "stained glass window in a building",
+  "house exterior with a stained glass window",
+  "room interior with stained glass",
+  "stained glass lamp",
+  "stained glass, house facade, -close-up, -lamp",
+  "architecture with stained glass window, -close-up",
+  "stained glass window, building, room, lamp",
+  "stained glass window, building exterior",
+  "stained glass, architecture",
+  "stained glass window, room interior",
+  "stained glass, lamp"
+ ],
+ "runs": [
+  {
+   "date": "2026-12-15",
+   "model": "siglip2-b",
+   "k": 40,
+   "best": "stained glass window, building, room, lamp",
+   "best_score": 0.5,
+   "scores": {
+    "stained glass window, building, room, lamp": 0.5,
+    "stained glass window in a building": 0.417,
+    "stained glass, architecture, looking up at an angle, -close-up pattern": 0.4,
+    "house exterior with a stained glass window": 0.355,
+    "stained glass, house facade, -close-up, -lamp": 0.355,
+    "architecture with stained glass window, -close-up": 0.342,
+    "room interior with stained glass": 0.322,
+    "stained glass lamp": 0.25
+   }
+  },
+  {
+   "date": "2026-12-15",
+   "model": "siglip2-b",
+   "k": 40,
+   "best": "stained glass, lamp",
+   "best_match": "blend",
+   "best_score": 0.566,
+   "scores": {
+    "stained glass, lamp": 0.566,
+    "stained glass window, building, room, lamp": 0.5,
+    "stained glass window, room interior": 0.483,
+    "stained glass window in a building": 0.417,
+    "stained glass, architecture, looking up at an angle, -close-up pattern": 0.4,
+    "stained glass, architecture, looking up at an angle, -close-up pattern [match all]": 0.4,
+    "stained glass window, building, room, lamp [match all]": 0.4,
+    "stained glass window, building exterior": 0.4,
+    "stained glass, architecture": 0.38,
+    "house exterior with a stained glass window": 0.355,
+    "stained glass, house facade, -close-up, -lamp": 0.355,
+    "architecture with stained glass window, -close-up": 0.342,
+    "room interior with stained glass": 0.322,
+    "stained glass window, room interior [match all]": 0.275,
+    "stained glass, architecture [match all]": 0.259,
+    "stained glass lamp": 0.25,
+    "stained glass, house facade, -close-up, -lamp [match all]": 0.2,
+    "stained glass window, building exterior [match all]": 0.2,
+    "stained glass, lamp [match all]": 0.2
+   }
+  },
+  {
+   "date": "2026-12-15",
+   "model": "siglip2-b",
+   "k": 40,
+   "best": "stained glass, lamp",
+   "best_match": "blend",
+   "best_score": 0.566,
+   "scores": {
+    "stained glass, lamp": 0.566,
+    "stained glass window, building, room, lamp": 0.5,
+    "stained glass window, room interior": 0.483,
+    "stained glass window in a building": 0.417,
+    "stained glass, architecture, looking up at an angle, -close-up pattern": 0.4,
+    "stained glass, architecture, looking up at an angle, -close-up pattern [match all]": 0.4,
+    "stained glass window, building, room, lamp [match all]": 0.4,
+    "stained glass window, building exterior": 0.4,
+    "stained glass, architecture": 0.38,
+    "house exterior with a stained glass window": 0.355,
+    "stained glass, house facade, -close-up, -lamp": 0.355,
+    "architecture with stained glass window, -close-up": 0.342,
+    "room interior with stained glass": 0.322,
+    "stained glass window, room interior [match all]": 0.275,
+    "stained glass, architecture [match all]": 0.259,
+    "stained glass lamp": 0.25,
+    "stained glass, house facade, -close-up, -lamp [match all]": 0.2,
+    "stained glass window, building exterior [match all]": 0.2,
+    "stained glass, lamp [match all]": 0.2
+   }
+  }
+ ]
+}
