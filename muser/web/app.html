@@ -7570,6 +7570,16 @@ function wireWireframeToggle(mv, btn){
     on = !on; apply();
   };
 }
+
+// ---- linkable search: /?q=<text> fills the box and runs that search on load ----
+// (same comma / minus syntax as typing it; e.g. /?q=stained glass panel, flat front view, -lamp)
+(()=>{
+  const linked = new URLSearchParams(location.search).get("q");
+  if(!linked) return;
+  const box = document.getElementById("q");
+  box.value = linked;
+  window.addEventListener("load", ()=>setTimeout(()=>search(), 50));
+})();
 </script>
 </body>
 </html>
