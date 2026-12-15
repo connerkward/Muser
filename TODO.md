@@ -37,6 +37,15 @@ Live ideas to revisit, not yet scheduled. Promote to issues / commits when picke
 
 ## UI / navigation
 
+- [ ] **Linked searches must fill the search bar every time.** A URL like
+  `http://127.0.0.1:7777/?q=stained%20glass%20panel%2C%20flat%20front%20view%2C%20-lamp#/search`
+  should put the query in the box and run it. The `?q=` handler exists (2d8b88c4) and works on a
+  fresh load (checked headless 2026-12-15: box filled, first hit correct), but Conner opened such
+  a link in Chrome and the bar stayed empty. Suspected cause, not confirmed: `/` is served with no
+  `Cache-Control` or `ETag`, so Chrome reused an `app.html` cached before the handler existed.
+  To do: reproduce in his Chrome; send `Cache-Control: no-cache` for `app.html`; also handle a
+  `?q=` that arrives while the page is already open (hash navigation / bfcache), and keep the
+  query in the URL as it is edited so the address bar is always a shareable link.
 - **Improve the cluster visualization** — the Explore 3D point cloud (`projection.py` + the Explore tab) reads as a faint scatter; make the clustering legible: better point sizing/opacity/depth cues, stronger cluster color separation, hover/label affordances, and a tighter default camera so the structure is obvious at a glance instead of a haze of dots.
 - **Sane routing — logical URLs + working back button** — give each surface a real, shareable location (`/#/search?q=…&folder=…`, `/#/explore`, `/#/jobs`, a result/detail route) so state lives in the URL, and make the browser **Back/Forward** button do what the user expects (return to the previous view/query, close an expanded panel, etc.) rather than dumping out of the app. Audit the current hash-router for dead-ends.
 - **Update the Jobs page** (`http://muser.local/#/jobs`) — revisit the Jobs view: what it shows, layout, and live-status polling. (Scope TBD — define the concrete changes before picking up.)
