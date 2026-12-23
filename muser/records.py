@@ -1,0 +1,156 @@
+"""Build CEN-79 image records from the local index and facet sidecars (the CEN-78 producer). Local only.
+
+A rebuild refreshes what is derived from the machine (path history, dimensions, perception) and keeps
+everything else from the previous records file, so capture-why and other intent fields are never lost.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+from muser.imagerecord import file_image_id, content_hash, image_id
+from muser.paths import MUSER_HOME
+from muser.replica import load_records
+
+_DERIVED = ("caption", "aesthetic", "nsfw", "ai_likelihood", "palette", "embedding_model")
+
+
+def _json(path: Path) -> dict:
+    """A sidecar, or {} if it was never written. A corrupt one raises: never export from half the data."""
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _captions(path: Path) -> dict:
+    out = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.strip():
+                row = json.loads(line)
+                if row.get("caption"):
+                    out[row.get("path")] = row["caption"]
+    return out
+
+
+def _fresh(entry: dict | None, st: os.stat_result) -> dict:
+    """A facet entry, only if the file has not changed since it was computed."""
+    if entry and entry.get("m") == st.st_mtime_ns and entry.get("s") == st.st_size:
+        return entry
+    return {}
+
+
+def _stamp(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _dims(path: str) -> tuple[int, int] | None:
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.size
+    except Exception:
+        return None
+
+
+def build_records(paths, model: str, previous: list[dict] | None = None, root: Path = MUSER_HOME):
+    """Return (records sorted by image_id, stats). Byte-identical files share one record."""
+    root = Path(root)
+    captions = _captions(root / "captions.jsonl")
+    scores_file = _json(root / "scores.json")
+    scores, dupes = scores_file.get("scores", {}), scores_file.get("dupes", {})
+    color = _json(root / "color.json").get("entries", {})
+    aidet = _json(root / "aidet.json").get("entries", {})
+    methods = _json(root / "clusters.json").get("methods", {})
+    cluster_of = {p: f"hdbscan:{cid}" for cid, members in methods.get("hdbscan", {}).get("members", {}).items()
+                  if cid != "-1" for p in members}
+
+    records = {r["image_id"]: dict(r) for r in previous or []}
+    by_path, seen, missing = {}, {}, 0
+    for p in sorted(paths):
+        try:
+            data = Path(p).read_bytes()
+            st = os.stat(p)
+        except OSError:
+            missing += 1
+            continue
+        h = content_hash(data)
+        iid = image_id(h)
+        by_path[p] = iid
+        seen.setdefault(iid, []).append((p, st, h))
+
+    for iid, files in seen.items():
+        rec = records.get(iid) or {"schema_version": 1, "image_id": iid, "content_hash": files[0][2],
+                                   "why": [], "path_history": [], "excluded": False}
+        for key in _DERIVED:
+            rec.pop(key, None)
+        known = {h.get("path") for h in rec.get("path_history", [])}
+        history = list(rec.get("path_history", []))
+        history += [{"path": p, "seen_at": _stamp(st.st_mtime)} for p, st, _ in files if p not in known]
+        rec["path_history"] = history
+        # sticky: once any copy has lived in the secure store, this content stays out
+        rec["excluded"] = bool(rec.get("excluded")) or any("proj-securestore" in h["path"] for h in history)
+
+        derived = {"embedding_model": model}
+        for p, st, _ in files:
+            if p in captions:
+                derived.setdefault("caption", captions[p])
+            s = scores.get(p, {})
+            if "aesthetic_v2" in s:
+                derived.setdefault("aesthetic", s["aesthetic_v2"])
+            if "nsfw" in s:
+                derived.setdefault("nsfw", s["nsfw"])
+            pal = _fresh(color.get(p), st).get("palette")
+            if pal:
+                derived.setdefault("palette", pal)
+            pct = _fresh(aidet.get(p), st).get("pct")
+            if pct is not None:
+                derived.setdefault("ai_likelihood", pct)
+        rec.update(derived)
+
+        first = files[0][0]
+        dims = _dims(first)
+        if dims:
+            rec["width"], rec["height"] = dims
+        rec.setdefault("capture_folder", Path(first).parent.name)
+        cluster = next((cluster_of[p] for p, _, _ in files if p in cluster_of), None)
+        if cluster:
+            rec["cluster_id"] = cluster
+        else:
+            rec.pop("cluster_id", None)
+        here = {p for p, _, _ in files}
+        near = {by_path[m] for group in dupes.values() if here & set(group) for m in group if m in by_path}
+        rec["related_image_ids"] = sorted(near - {iid})
+        rec["provenance"] = {**rec.get("provenance", {}), **{k: "derived" for k in derived}}
+        records[iid] = rec
+
+    out = [records[i] for i in sorted(records)]
+    return out, {"records": len(out), "seen": len(seen), "kept_unseen": len(out) - len(seen), "missing": missing}
+
+
+def write_records(paths, model: str, out, root: Path = MUSER_HOME) -> dict:
+    out = Path(out)
+    previous = load_records(out) if out.exists() else []
+    records, stats = build_records(paths, model, previous, root)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(out.suffix + ".tmp")
+    tmp.write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in records))
+    tmp.replace(out)
+    return stats
+
+
+def replica_vectors(records_text: str, vectors: dict) -> tuple[str, int]:
+    """Vector JSONL for exactly the exported records. Returns (text, records with no vector)."""
+    lines, missing = [], 0
+    for line in records_text.splitlines():
+        rec = json.loads(line)
+        for h in reversed(rec.get("path_history") or []):
+            v = vectors.get(h.get("path"))
+            # the path may hold different bytes by now; only use it if it still is this image
+            if v is not None and os.path.exists(h["path"]) and file_image_id(h["path"]) == rec["image_id"]:
+                lines.append(json.dumps({"image_id": rec["image_id"], "model": rec.get("embedding_model"),
+                                         "vector": [round(float(x), 6) for x in v]}, separators=(",", ":")))
+                break
+        else:
+            missing += 1
+    return "".join(l + "\n" for l in lines), missing
