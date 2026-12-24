@@ -30,10 +30,18 @@ def main(model_id: str) -> None:
     model = SentenceTransformer(model_id, device="cpu", config_kwargs={"audio_config": None},
                                 model_kwargs={"torch_dtype": "float32"})
     q = model.encode(queries, prompt_name="SearchQuery", normalize_embeddings=True, batch_size=64)
+    # checkpoint each batch: on CPU the corpus takes hours, and a rerun resumes here
+    parts = CACHE / f"parts-{model_id.replace('/', '--')}"
+    parts.mkdir(exist_ok=True)
     chunks = []
     for i in range(0, len(paths), 16):
-        batch = [{"image": Image.open(p).convert("RGB")} for p in paths[i:i + 16]]
-        chunks.append(model.encode(batch, normalize_embeddings=True, batch_size=16))
+        part = parts / f"{i:05d}.npy"
+        if not part.exists():
+            batch = [{"image": Image.open(p).convert("RGB")} for p in paths[i:i + 16]]
+            tmp = parts / "tmp.npy"
+            np.save(tmp, model.encode(batch, normalize_embeddings=True, batch_size=16))
+            tmp.replace(part)
+        chunks.append(np.load(part))
         if i % 160 == 0:
             print(f"images {i}/{len(paths)}", flush=True)
     images = np.concatenate(chunks)
