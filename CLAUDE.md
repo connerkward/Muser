@@ -95,6 +95,8 @@ See `REQUIREMENTS.md` for scope/decisions.
   rebuild refreshes derived fields and never changes an earlier why. `muser export-replica R --out X --vectors V` leaves
   out any content that was ever under `proj-securestore`. `card.py` = the short form on each `/api/ancestors` result
   (why, from, why now, strongest tie); without a why it says `inference: …`, never a made-up why.
+- `muser/ocr.py` — **text inside images** (CEN-79): macOS Vision, or `tesseract`; `~/.muser/ocr.json`. New saves are read by themselves, the whole library only
+  by `muser ocr` (hours). Find by it: `muser ocr "words"`, `GET /api/ocr?q=`; also in the record and on the image page. Never `proj-securestore`, never sent to `hosted/`.
 - **The image page's "why"** (CEN-79, `app.html` `whyHtml`): notes, source, boards and use from `/api/image-detail`; a typed note goes to `/api/capture`
   as Conner's own words and only ever adds. **Boards** tab (`openBoards`, `#/boards/<id>`): saved boards, read-only.
 - `muser/source.py` — **where a file was downloaded from** (CEN-79): macOS's `kMDItemWhereFroms`, cleaned of logins and keys, into the record

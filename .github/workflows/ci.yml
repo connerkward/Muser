@@ -59,7 +59,7 @@ jobs:
       # can actually exercise the X11 clipboard branch; dbus for the reveal path.
       - name: Linux GUI deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xclip xvfb dbus-x11
+        run: sudo apt-get update && sudo apt-get install -y xclip xvfb dbus-x11 tesseract-ocr
 
       - name: Install Muser
         shell: bash

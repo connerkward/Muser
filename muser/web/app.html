@@ -1114,6 +1114,7 @@
   /* Why it was saved: his words quoted, an agent's note named as one. */
   .dwhy { font:italic 400 15px/1.45 var(--serif); margin:0 0 6px; overflow-wrap:anywhere; }
   .dwhy small, .dfact { font:400 11px/1.5 var(--sans); color:var(--mut); }
+  .docr { font-size:12px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; max-height:14em; overflow:auto; }
   .dfact { overflow-wrap:anywhere; }
   .dfact a { color:var(--fg); border-bottom:1px dotted var(--mut); }
   .dsaved { font-size:11px; color:var(--mut); padding:2px 0; opacity:0;
@@ -4629,6 +4630,8 @@ function renderImageDetail(d){
           <textarea class="dcap ${isMissing?"missing":""}" id="dcap" rows="2" placeholder="${isMissing?"no caption — run \`muser caption\` or use the cart caption button":""}">${cap}</textarea>
           <div class="dsaved" id="dsaved"></div>
         </div>
+
+        ${d.ocr ? `<div class="dsec"><h3>text in the image</h3><div class="docr">${esc(d.ocr)}</div></div>` : ""}
 
         <div class="dsec"><h3>scores</h3>
           <table class="dtab"><tbody>${sRows}</tbody></table>

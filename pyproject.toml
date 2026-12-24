@@ -36,6 +36,8 @@ dependencies = [
     "spandrel>=0.4.2",
     # Color-palette LAB conversion (cv2.cvtColor). Headless build: no GUI/Qt libs.
     "opencv-python-headless>=4.9",
+    # Text inside images (muser/ocr.py), read by macOS itself.
+    "pyobjc-framework-vision>=10.3; sys_platform == 'darwin'",
 ]
 
 [project.scripts]

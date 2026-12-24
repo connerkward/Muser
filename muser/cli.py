@@ -439,6 +439,41 @@ def detect(
 
 
 @app.command()
+def ocr(
+    query: str = typer.Argument(None, help="Find images whose text has these words (no reading)"),
+    folder: str = typer.Option(None, "--in", help="Only read images under this folder"),
+    model: str = typer.Option(DEFAULT_MODEL, help="Model whose index to read"),
+):
+    """Read the text inside your images (posters, screenshots), or find images by it: `muser ocr "opening night"`.
+
+    Local: macOS Vision, or tesseract elsewhere. The first run over a large library takes hours; it can be stopped and goes on
+    where it was. Writes ~/.muser/ocr.json."""
+    from . import ocr as _ocr
+    if query:
+        hits = _ocr.find(query, keep=os.path.isfile)
+        for h in hits:
+            con.print(h["path"], markup=False, highlight=False, soft_wrap=True)
+            con.print("   " + h["line"], markup=False, style="dim", soft_wrap=True)
+        con.print(f"{len(hits)} of {len(_ocr._SIDE.entries())} images read")
+        return
+    from .index import MuserIndex
+    paths = MuserIndex().paths(model, under=str(Path(folder).expanduser().resolve()) if folder else None)
+    if not paths:
+        con.print("[red]no indexed images[/]: run `muser index <folder>` first")
+        raise typer.Exit(1)
+    from rich.progress import Progress
+    try:
+        with Progress(console=con) as prog:
+            task = prog.add_task("reading", total=len(paths))
+            cache = _ocr.scan(paths, progress=lambda d, t: prog.update(task, completed=d, total=t))
+    except RuntimeError as e:
+        con.print(str(e), style="red", markup=False)
+        raise typer.Exit(1)
+    texts = [cache.get(p, {}).get("text") for p in paths]
+    con.print(f"{sum(bool(t) for t in texts)} of {len(paths)} images have text; {sum(t is None for t in texts)} could not be read or are private")
+
+
+@app.command()
 def aiscore(
     folder: str = typer.Option(None, "--in", help="Restrict the scan to images under this folder"),
     model: str = typer.Option(DEFAULT_MODEL, help="Model whose index to scan"),

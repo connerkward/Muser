@@ -18,7 +18,7 @@ from muser.paths import MUSER_HOME
 from muser.replica import load_records
 from muser.source import source
 
-_DERIVED = ("caption", "aesthetic", "junk", "nsfw", "ai_likelihood", "palette", "embedding_model")
+_DERIVED = ("caption", "ocr", "aesthetic", "junk", "nsfw", "ai_likelihood", "palette", "embedding_model")
 
 
 def _json(path: Path) -> dict:
@@ -84,6 +84,7 @@ def build_records(paths, model: str, previous: list[dict] | None = None, root: P
     scores, dupes = scores_file.get("scores", {}), scores_file.get("dupes", {})
     color = _json(root / "color.json").get("entries", {})
     aidet = _json(root / "aidet.json").get("entries", {})
+    ocr = _json(root / "ocr.json").get("entries", {})
     methods = _json(root / "clusters.json").get("methods", {})
     cluster_of = {p: f"hdbscan:{cid}" for cid, members in methods.get("hdbscan", {}).get("members", {}).items()
                   if cid != "-1" for p in members}
@@ -134,6 +135,9 @@ def build_records(paths, model: str, previous: list[dict] | None = None, root: P
             pal = _fresh(color.get(p), st).get("palette")
             if pal:
                 derived.setdefault("palette", pal)
+            text = _fresh(ocr.get(p), st).get("text")
+            if text:
+                derived.setdefault("ocr", text)
             pct = _fresh(aidet.get(p), st).get("pct")
             if pct is not None:
                 derived.setdefault("ai_likelihood", pct)

@@ -2056,9 +2056,25 @@ def create_app(model: str = DEFAULT_MODEL):
                         scan(folder)
                     except Exception as e:
                         print(f"  {scan.__name__} {folder}: {e}", flush=True)
+            # Text only of the new files: reading a whole library takes hours, so that is `muser ocr`, when asked.
+            from . import ocr
+            if ocr.backend():
+                try:
+                    ocr.scan(paths)
+                except Exception as e:
+                    print(f"  ocr: {e}", flush=True)
         threading.Thread(target=_extras, daemon=True, name="muser-extras").start()
 
     _ingest = Ingest(IMAGE_EXTS, lambda: state.index.sizes(state.model_name), _ingest_add, MUSER_HOME)
+
+    @app.get("/api/ocr")
+    def ocr_find(q: str, k: int = 60):
+        """Images whose own text has every word of `q` (CEN-79, muser/ocr.py). `read` = how many were read so far."""
+        from . import ocr
+        have = state.index.sizes(state.model_name)
+        hits = ocr.find(q, max(1, min(k, 500)), lambda p: p in have and not _hidden(p))
+        return {"available": ocr.backend() is not None, "read": len(ocr._SIDE.entries()), "indexed": len(have),
+                "results": [{**h, "name": os.path.basename(h["path"]), "uid": uid_for(h["path"])} for h in hits]}
 
     @app.get("/api/ingest")
     def ingest_health():
@@ -4271,6 +4287,10 @@ def create_app(model: str = DEFAULT_MODEL):
                 return s.get("scores", {}).get(canon, {}), members
         return {}, [path]
 
+    def _ocr_text(path: str) -> str | None:
+        from . import ocr
+        return ocr.lookup(path)
+
     @app.get("/api/image-detail")
     def image_detail(uid: str):
         # All-in-one read for #/image/<uid>. Anything missing on disk degrades to a
@@ -4338,6 +4358,7 @@ def create_app(model: str = DEFAULT_MODEL):
             "dupe_count": len(dupes),
             "c2pa": c2pa_info,
             "why": why, "boards": boards_on, "use": used, "source": _source(path) or None,
+            "ocr": _ocr_text(path),
         }
 
     return app
