@@ -158,6 +158,8 @@ export interface Ancestor extends SearchHit {
   file_date: string;
   why: { text: string; at: string; provenance: string; board_id: string }[];
   caption: { text: string; provenance: string } | null;
+  /** What the image's card says (muser/card.py). `inferred` is a guess from dates and folders, never a why. */
+  card: { inferred: string | null; now: string; tie: string | null };
 }
 export interface Ancestors {
   status: "ok" | "empty" | "not_yet_indexed";
@@ -192,6 +194,10 @@ export async function notYet(): Promise<string> {
     return ` New files are not coming in: ${i.error ?? `missing folder ${i.missing_folders.join(", ")}`}.`;
   return "";
 }
+
+/** GET /api/record: everything known about one image, each field with its source (muser/records.py). */
+export const imageRecord = (q: { image_id?: string; path?: string }) =>
+  sendJson<Record<string, unknown>>(`/api/record?${new URLSearchParams(q as Record<string, string>)}`);
 
 /** POST /api/capture: keep an image and one line on why. */
 export const saveImage = (body: { path?: string; image_b64?: string; why?: string; actor?: string }) =>

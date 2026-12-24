@@ -614,8 +614,18 @@ def uid(path: str = typer.Argument(..., help="Image path to hash")):
     con.print(uid_for(resolved))
 
 
-if __name__ == "__main__":
-    app()
+@app.command("records")
+def records_cmd(
+    out: str = typer.Option(..., "--out", help="Records JSONL to create or refresh (keeps capture-why)"),
+    model: str = typer.Option(DEFAULT_MODEL, "--model", "-m"),
+    under: str = typer.Option(None, "--in", help="Only images under this folder"),
+):
+    """Build image records from the index and facet sidecars (CEN-79). Local only; no model load."""
+    from muser.index import MuserIndex
+    from muser.records import write_records
+    paths = MuserIndex().paths(model, str(Path(under).expanduser().resolve()) if under else None)
+    s = write_records(paths, model, out)
+    typer.echo(f"records={s['records']} seen={s['seen']} kept_unseen={s['kept_unseen']} missing={s['missing']}")
 
 
 @app.command("export-replica")
@@ -623,8 +633,21 @@ def export_replica_cmd(
     src: str = typer.Argument(..., help="Records JSONL file (or dir of *.jsonl)"),
     out: str = typer.Option(..., "--out", help="Output replica JSONL path (local only)"),
     runlog: str = typer.Option(None, "--runlog", help="Run-log path (default: <out>.runlog)"),
+    vectors: str = typer.Option(None, "--vectors", help="Also write the exported images' vectors (JSONL)"),
+    model: str = typer.Option(DEFAULT_MODEL, "--model", "-m"),
 ):
     """Write a deterministic JSONL replica of exportable image records (CEN-78). Local only; no upload."""
     from muser.replica import export_replica
     s = export_replica(src, out, runlog)
     typer.echo(f"exported={s['exported']} excluded={s['excluded']} invalid={s['invalid']} unchanged={s['unchanged']}")
+    if vectors:
+        from muser.index import MuserIndex
+        from muser.records import replica_vectors
+        idx = MuserIndex()
+        text, missing = replica_vectors(Path(out).read_text(), idx.vectors_for(model, idx.paths(model)))
+        Path(vectors).write_text(text)
+        typer.echo(f"vectors={len(text.splitlines())} without_vector={missing}")
+
+
+if __name__ == "__main__":
+    app()

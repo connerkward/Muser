@@ -14,6 +14,7 @@ Tools
   renders ImageContent (Claude Desktop, etc.) shows a gallery.
 - ``find_ancestors(text | image_path | image_base64 | image_id)`` — a seed in, about nine of one's own
   images out, without copies or junk, each with its id, folder, date and notes (``muser/ancestors.py``).
+- ``image_record(image_id | image_path)`` — everything known about one image, each field with its source.
 - ``save_image(image_path | image_base64, why)`` — keep an image and one line on why, searchable at once
   (``muser/ingest.py``).
 - ``record_feedback(context, kind, paths)`` / ``save_board(context, images)`` /
@@ -46,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import subprocess
 import sys
@@ -229,6 +231,10 @@ def find_ancestors(text: str | None = None, image_path: str | None = None, image
     for i, r in enumerate(a["results"], 1):
         lines.append(f'{i}. {r["image_id"]} · {r["score"]:.3f} · {r["file_date"]} · {r["path"]}')
         lines += [f'   why ({w["provenance"]}, {w["at"][:10]}): {w["text"]}' for w in r["why"]]
+        c = r["card"]
+        if c["inferred"]:
+            lines.append(f'   {c["inferred"]}')
+        lines.append(f'   now: {c["now"]}' + (f'. Connects: {c["tie"]}' if c["tie"] else ""))
         if r["caption"]:
             lines.append(f'   caption (derived): {r["caption"]["text"]}')
     if context:
@@ -250,6 +256,20 @@ def _not_yet() -> str:
     if i["state"] == "error":
         return f' New files are not coming in: {i["error"] or "missing folder " + ", ".join(i["missing_folders"])}.'
     return ""
+
+
+@mcp.tool()
+def image_record(image_id: str | None = None, image_path: str | None = None) -> str:
+    """Everything known about one image, as JSON: ids, where it was, every why, boards, use, derived scores.
+
+    `provenance` says where each field comes from; a "derived" caption or score is never Conner's own thought.
+    """
+    ensure_service()
+    q = {k: v for k, v in (("image_id", image_id), ("path", image_path)) if v}
+    try:
+        return json.dumps(_get_json("/api/record?" + urllib.parse.urlencode(q)), ensure_ascii=False, indent=1)
+    except urllib.error.HTTPError as e:
+        return f"Muser refused: {e.read().decode(errors='replace')}"
 
 
 @mcp.tool()

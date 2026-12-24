@@ -131,12 +131,19 @@ class MuserIndex:
         t = self._open(model)
         return f"v{t.version}/{t.count_rows()}" if t is not None else None
 
-    def sizes(self, model: str) -> dict[str, int]:
-        """{path: file size} of every indexed image."""
+    def _column(self, model: str, name: str) -> dict:
         t = self._open(model)
         if t is None:
             return {}
-        return {r["path"]: r["size"] for r in t.search().select(["path", "size"]).limit(10_000_000).to_list()}
+        return {r["path"]: r[name] for r in t.search().select(["path", name]).limit(10_000_000).to_list()}
+
+    def sizes(self, model: str) -> dict[str, int]:
+        """{path: file size} of every indexed image."""
+        return self._column(model, "size")
+
+    def stamps(self, model: str) -> dict[str, float]:
+        """{path: mtime in ms} of every indexed image."""
+        return self._column(model, "mtimeMs")
 
     def paths(self, model: str, under: str | None = None) -> list[str]:
         """All indexed image paths for a model, optionally restricted to a folder subtree."""

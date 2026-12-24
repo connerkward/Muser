@@ -23,6 +23,7 @@ import {
   folders,
   findAncestors,
   fullDataUri,
+  imageRecord,
   notYet,
   saveImage,
   getStatus,
@@ -475,6 +476,8 @@ export function createServer(): McpServer {
       a.results.forEach((r, i) => {
         lines.push(`${i + 1}. ${r.image_id} · ${r.score.toFixed(3)} · ${r.file_date} · ${r.path}`);
         for (const w of r.why) lines.push(`   why (${w.provenance}, ${w.at.slice(0, 10)}): ${w.text}`);
+        if (r.card.inferred) lines.push(`   ${r.card.inferred}`);
+        lines.push(`   now: ${r.card.now}${r.card.tie ? `. Connects: ${r.card.tie}` : ""}`);
         if (r.caption) lines.push(`   caption (derived): ${r.caption.text}`);
       });
       const content: Array<{ type: "text"; text: string } | ImageBlock> = [{ type: "text", text: lines.join("\n") }];
@@ -488,6 +491,21 @@ export function createServer(): McpServer {
         },
         content,
       };
+    },
+  );
+
+  server.tool(
+    "image_record",
+    "Everything known about one image, as JSON: ids, where it was, every why, boards, use, derived scores. " +
+      '`provenance` says where each field comes from; a "derived" caption or score is never the user\'s own thought.',
+    {
+      image_id: z.string().optional().describe("An id from an earlier answer or board (img_...)"),
+      path: z.string().optional().describe("Or the path of an indexed image"),
+    },
+    async (q) => {
+      await ensureService();
+      const given = Object.fromEntries(Object.entries(q).filter(([, v]) => v));
+      return { content: [{ type: "text", text: JSON.stringify(await imageRecord(given), null, 1) }] };
     },
   );
 

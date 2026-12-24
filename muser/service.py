@@ -27,7 +27,7 @@ from .paths import MUSER_HOME
 from fastapi import File, Form, UploadFile
 from pydantic import BaseModel
 
-from . import ancestors
+from . import ancestors, card
 from .index import IMAGE_EXTS, MetaFilter, MuserIndex, uid_for
 from .ingest import Ingest
 from .registry import DEFAULT_MODEL, load_model, model_names
@@ -2113,15 +2113,6 @@ def create_app(model: str = DEFAULT_MODEL):
         return {"image_id": found["image_id"], "path": path, "why": _ingest.whys.all().get(found["image_id"], [])}
 
     # ---- Seed to ancestors (CEN-74, muser/ancestors.py) ----------------------
-    def _board_whys() -> dict[str, list[dict]]:
-        whys = {i: [{"text": w["text"], "at": w["at"], "board_id": None, "provenance": w["provenance"]} for w in ws]
-                for i, ws in _ingest.whys.all().items()}
-        for b in reversed(_feedback.list_boards()):
-            for i, text in b["why_notes"].items():
-                whys.setdefault(i, []).append({"text": text, "at": b["created_at"], "board_id": b["board_id"],
-                                               "provenance": "conner" if b["actor"] == "conner" else "agent"})
-        return whys
-
     def _find_image(image_id: str) -> str | None:
         """Path of a stored image. Ids are hashes of the bytes, so one no event mentions means reading files."""
         hints = [e["path"] for e in _feedback.events() if e["image_id"] == image_id and e.get("path")]
@@ -2153,7 +2144,6 @@ def create_app(model: str = DEFAULT_MODEL):
                 if path is None:
                     raise HTTPException(404, f"no indexed image has the id {req.image_id}")
             elif kind == "image_b64":
-                import base64
                 import tempfile
                 try:
                     raw = base64.b64decode(req.image_b64.split(",", 1)[-1], validate=True)
@@ -2181,7 +2171,9 @@ def create_app(model: str = DEFAULT_MODEL):
             lambda n: _in_context(req.context, req.exclude, n, lambda m: _run_search(qv, m, True, "embed", req.folder)),
             req.k, _identify, seed_id=seed_id, nsfw=nsfw.__contains__, allow_nsfw=req.allow_nsfw,
             max_junk=req.max_junk, min_aesthetic=req.min_aesthetic)
-        caps, whys = _load_captions(), _board_whys()
+        caps, boards = _load_captions(), _feedback.list_boards()
+        whys, use = card.all_whys(_ingest.whys.all(), boards), card.use_history(_feedback.events())
+        day, group = card.same_day(state.index.stamps(state.model_name)), _path_to_label()
         for r in taken:
             q = urllib.parse.urlencode({"path": r["path"]})
             st = os.stat(r["path"])
@@ -2190,8 +2182,25 @@ def create_app(model: str = DEFAULT_MODEL):
                      nsfw=r["path"] in nsfw, why=whys.get(r["image_id"], []),
                      caption={"text": caps[r["path"]], "provenance": "derived"} if caps.get(r["path"]) else None,
                      copies=[p for p in r.get("dupes") or [] if p != r["path"]])
+            r["card"] = card.card(
+                r, whys=r["why"], boards=[b for b in boards if r["image_id"] in b["image_ids"]],
+                use=use.get(r["image_id"]), day=day, seed_text=req.text if kind == "text" else None,
+                seed_cluster=group.get(answer["seed"].get("path")), cluster=group.get(r["path"]))
         _warm_thumbs([r["path"] for r in taken], size=540, fit="contain")
         return {**answer, "status": "ok" if taken else "empty", "results": taken, "left_out": dict(left)}
+
+    @app.get("/api/record")
+    def record(image_id: str | None = None, path: str | None = None):
+        """Everything known about one image, each field with where it comes from (CEN-79)."""
+        from .records import build_records
+        if bool(image_id) == bool(path):
+            raise HTTPException(400, "give exactly one of image_id or path")
+        p = _find_image(image_id) if image_id else os.path.abspath(os.path.expanduser(path))
+        if p is None or p not in state.index.sizes(state.model_name):
+            raise HTTPException(404, f"not indexed: {image_id or path}")
+        if ancestors.private(p):
+            raise HTTPException(403, f"{ancestors.PRIVATE} is never handed out")
+        return build_records([p], state.model_name, root=MUSER_HOME)[0][0]
 
     @app.get("/api/search")
     def search(q: str, k: int = 24, dedup: bool = True, method: str = "embed", folder: str | None = None,

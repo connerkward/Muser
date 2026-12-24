@@ -155,6 +155,7 @@ and lets you **expand** it into the side panel:
 | `index_folder`  | Index / re-index a folder of images.                           |
 | `index_info`    | Report index stats.                                            |
 | `search_images` | Search by description and open the gallery UI (an _MCP App_).  |
+| `image_record` | Everything known about one image, and where each fact comes from. |
 | `save_image` | Keep an image with one line on why; it can be found at once. |
 | `record_feedback` | Mark images used or rejected in a project; searches given the same `context` leave rejected ones out. |
 | `find_ancestors` | One seed (a phrase, a new image, or one already in the library) in, about nine of your own images out, nearest first, without copies, junk or NSFW, each with its id, file, date and earlier notes. |

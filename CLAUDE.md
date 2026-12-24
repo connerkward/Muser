@@ -89,6 +89,12 @@ See `REQUIREMENTS.md` for scope/decisions.
   `POST /api/capture`; append-only `~/.muser/whys.jsonl` per `image_id`, shown by `/api/ancestors`. `GET /api/ingest`
   (also in `/api/status`) says `off|starting|behind|up_to_date|error`; MCP empty answers quote it. Hold
   `state.index_lock` around anything that adds rows. Faces are not run per save (they re-group the whole library).
+- `muser/records.py` + `muser/imagerecord.py` + `muser/card.py` — **one record per image** (CEN-79; producer for the
+  hosted replica, CEN-78). `muser records --out R` / `GET /api/record` / MCP `image_record`: ids, path history, every
+  why, boards, use history, camera date, and derived scores, with `provenance` saying where a field comes from. A
+  rebuild refreshes derived fields and never changes an earlier why. `muser export-replica R --out X --vectors V` leaves
+  out any content that was ever under `proj-securestore`. `card.py` = the short form on each `/api/ancestors` result
+  (why, from, why now, strongest tie); without a why it says `inference: …`, never a made-up why.
 - `muser/caption.py` — per-image natural-language captions via **OpenAI GPT-4o-mini**
   (chat-completions, stdlib `urllib` only — no `openai` SDK dep). System prompt
   baked for SDXL/Flux LoRA captions (one sentence, concrete subjects, no style
