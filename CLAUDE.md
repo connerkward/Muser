@@ -375,10 +375,8 @@ pass over the 17.9k uniques, so reserved for selective lookups, not wired in.
   factored out of `_run_search`. Single concept + no neg → the unchanged single-vector path.
   Surfaced in web (a Blend/Match-all segmented toggle that appears when the query has ≥2 comma
   concepts), CLI (`muser search "a, b" --match all`), and MCP (`search_images match=`).
-- **Known limitation — case-sensitive folder scoping:** the `/api/search?folder=` path
-  prefilter compares case-sensitively, but NTFS/APFS are case-insensitive, so scoping with
-  altered casing returns 0 results. Proper fix = a normalized `pathkey` column (schema
-  change + re-index); not yet done.
+- **Folder scoping compares letter by letter**, but macOS and Windows disks do not: `index.as_on_disk` spells the folder as the disk does first, so any
+  casing works. Not for a folder that no longer exists.
 - **Search perf — precomputed dedup + path-only projection.** `/api/search` warm latency
   is ~40 ms because of two pieces that look like they could be "simplified" but should not:
   (1) `_search_dedup_precomputed` reuses the dupes-groups already computed in `scores.json`

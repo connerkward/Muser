@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from .paths import MUSER_HOME
@@ -62,6 +63,29 @@ def _read_dims(path: str) -> tuple[int | None, int | None, int | None]:
         return int(w), int(h), int(os.path.getsize(path))
     except Exception:
         return None, None, None
+
+
+def as_on_disk(path: str | Path) -> str:
+    """The path spelled as the disk spells it. macOS and Windows open "pictures" for "Pictures", but stored paths are
+    compared letter by letter, so a folder typed in another case would match nothing. What is not there stays as given."""
+    path = Path(path)
+    if not path.exists():
+        return str(path)
+    out = Path(path.anchor)
+    for part in path.parts[1:]:
+        try:
+            names = os.listdir(out)
+        except OSError:                 # a parent that may be entered but not listed
+            names = []
+        if part not in names:
+            alike = [n for n in names if _fold(n) == _fold(part)]
+            part = next((n for n in alike if os.path.samefile(out / n, out / part)), part)
+        out /= part
+    return str(out)
+
+
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def walk_images(folder: str | Path, recursive: bool = True) -> list[str]:
@@ -482,10 +506,14 @@ class MuserIndex:
         before (otherwise an out-of-folder top-k could return nothing in-folder)."""
         if not folder:
             return None
-        prefix = str(Path(folder).expanduser().resolve()) + os.sep
-        lo = prefix.replace("'", "''")
-        hi = (prefix[:-1] + chr(ord(os.sep) + 1)).replace("'", "''")
-        return f"path >= '{lo}' AND path < '{hi}'"
+        typed = str(Path(folder).expanduser().resolve())
+        ranges = []
+        for spelled in dict.fromkeys((typed, as_on_disk(typed))):      # rows keep the spelling they were indexed under
+            prefix = spelled.rstrip(os.sep) + os.sep
+            lo = prefix.replace("'", "''")
+            hi = (prefix[:-1] + chr(ord(os.sep) + 1)).replace("'", "''")
+            ranges.append(f"path >= '{lo}' AND path < '{hi}'")
+        return ranges[0] if len(ranges) == 1 else "(" + " OR ".join(f"({r})" for r in ranges) + ")"
 
     def search(
         self, model: str, query_vec: np.ndarray, k: int = 12,
