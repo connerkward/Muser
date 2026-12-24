@@ -3122,7 +3122,12 @@ def create_app(model: str = DEFAULT_MODEL):
             # with a shared name the first to finish renamed it away from the other (a random "thumb failed")
             tmp = cached.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
             sq.save(tmp, "JPEG", quality=82, optimize=False)
-            tmp.replace(cached)  # atomic swap so partial writes never serve
+            try:
+                tmp.replace(cached)  # atomic swap so partial writes never serve
+            except PermissionError:  # Windows: the other one was first and its file is open. It is the same thumb
+                tmp.unlink(missing_ok=True)
+                if not cached.exists():
+                    raise
             return cached
         except Exception:
             return None
@@ -4295,6 +4300,18 @@ def create_app(model: str = DEFAULT_MODEL):
         from .c2pa import verdict as c2_verdict
         c2pa_info = c2_verdict(path)
 
+        # What was said about it and where it has been (CEN-79): the image page's "why" section.
+        why, boards_on, used = [], [], None
+        try:
+            iid = _identify(path)["image_id"]
+            boards = _feedback.list_boards()
+            why = card.all_whys(_ingest.whys.all(), boards).get(iid, [])
+            boards_on = [{"board_id": b["board_id"], "title": b["title"] or b["context_id"], "created_at": b["created_at"]}
+                         for b in boards if iid in b["image_ids"]]
+            used = card.use_history(_feedback.events()).get(iid)
+        except OSError:
+            pass        # the file is gone; the rest of the page still has something to show
+
         return {
             "path": path,
             "uid": uid,
@@ -4308,6 +4325,7 @@ def create_app(model: str = DEFAULT_MODEL):
             "dupes": dupes,
             "dupe_count": len(dupes),
             "c2pa": c2pa_info,
+            "why": why, "boards": boards_on, "use": used, "source": _source(path) or None,
         }
 
     return app

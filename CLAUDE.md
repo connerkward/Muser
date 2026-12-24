@@ -95,6 +95,8 @@ See `REQUIREMENTS.md` for scope/decisions.
   rebuild refreshes derived fields and never changes an earlier why. `muser export-replica R --out X --vectors V` leaves
   out any content that was ever under `proj-securestore`. `card.py` = the short form on each `/api/ancestors` result
   (why, from, why now, strongest tie); without a why it says `inference: …`, never a made-up why.
+- **The image page's "why"** (CEN-79, `app.html` `whyHtml`): notes, source, boards and use from `/api/image-detail`; a typed note goes to `/api/capture`
+  as Conner's own words and only ever adds.
 - `muser/source.py` — **where a file was downloaded from** (CEN-79): macOS's `kMDItemWhereFroms`, cleaned of logins and keys, into the record
   (`source_url`, `source_image_url`, `platform`; `harvested`) and the card. Files that lost the attribute keep what an earlier `muser records` read.
 - `hosted/` + `muser/hosted.py` — **the hosted copy** (CEN-76, not deployed): Cloudflare Worker (plain JS, D1 + Vectorize, bearer token per agent, HTTP and MCP)

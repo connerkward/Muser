@@ -58,6 +58,19 @@ def test_record_carries_whys_boards_use_and_camera_date(tmp_path):
     assert json.dumps(again, sort_keys=True) == json.dumps(rec, sort_keys=True)      # nothing said twice
 
 
+def test_the_image_page(client, imgs, monkeypatch):  # noqa: F811
+    from muser.index import uid_for
+    from muser.registry import DEFAULT_MODEL
+    client.idx.add_images(DEFAULT_MODEL, _Shade(), imgs)
+    page = lambda: client.get("/api/image-detail", params={"uid": uid_for(imgs[0])}).json()  # noqa: E731
+    assert (page()["why"], page()["boards"], page()["use"], page()["source"]) == ([], [], None, None)
+    client.post("/api/capture", json={"path": imgs[0], "why": "that red", "actor": "conner"})
+    client.post("/api/boards", json={"context": "castle", "title": "Gate", "images": [{"path": imgs[0], "why": "for the gate"}]})
+    d = page()
+    assert [(w["text"], w["provenance"]) for w in d["why"]] == [("that red", "conner"), ("for the gate", "agent")]
+    assert d["boards"][0]["title"] == "Gate" and d["use"]["used_in"] == ["castle"]
+
+
 def test_through_the_api(client, imgs, tmp_path, monkeypatch):  # noqa: F811
     from muser.registry import DEFAULT_MODEL
     monkeypatch.setattr("muser.source._attribute", lambda path: plistlib.dumps(["https://i.pinimg.com/a.jpg", "https://pinterest.com/pin/1/"]))
