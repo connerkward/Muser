@@ -101,9 +101,9 @@ See `REQUIREMENTS.md` for scope/decisions.
   as Conner's own words and only ever adds. **Boards** tab (`openBoards`, `#/boards/<id>`): saved boards, read-only.
 - `muser/source.py` — **where a file was downloaded from** (CEN-79): macOS's `kMDItemWhereFroms`, cleaned of logins and keys, into the record
   (`source_url`, `source_image_url`, `platform`; `harvested`) and the card. Files that lost the attribute keep what an earlier `muser records` read.
-- `hosted/` + `muser/hosted.py` — **the hosted copy** (CEN-76, not deployed): Cloudflare Worker (plain JS, D1 + Vectorize, bearer token per agent, HTTP and MCP)
+- `hosted/` + `muser/hosted.py` — **the hosted copy** (CEN-76, not deployed): Cloudflare Worker (plain JS, D1 + Vectorize; agents reach it through the llm-wiki MCP as `muser_*` tools, only the Mac has a token)
   that answers `find_ancestors` without the Mac; `muser sync-hosted X --vectors V --to URL` fetches the feedback given there, then sends what changed. No path,
-  no original and nothing from `proj-securestore` leaves the Mac. A change to `ancestors.pick` or `Feedback.excluded` belongs in `hosted/src/index.js` too.
+  no original and nothing from `proj-securestore` leaves the Mac. A change to `ancestors.pick` or `Feedback.excluded` belongs in `hosted/src/core.js` too.
   `cd hosted && npm test`; `hosted/README.md`.
 - `muser/caption.py` — per-image natural-language captions via **OpenAI GPT-4o-mini**
   (chat-completions, stdlib `urllib` only — no `openai` SDK dep). System prompt

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import worker, { pick } from '../src/index.js';
+import { pick } from '../src/core.js';
+import worker, * as doors from '../src/index.js';
 import { d1, vectorize } from './fakes.js';
 
 const sha = s => createHash('sha256').update(s).digest('hex');
@@ -112,4 +113,25 @@ test('MCP: tools, pictures for the agent, seen in the context, errors as text', 
   assert.deepEqual(h.ids(await h.seek({ image_id: id(0), context: 'tea', exclude: 'seen' })), [id(3), id(4)]);
   const bad = (await rpc('tools/call', { name: 'find_ancestors', arguments: {} })).result; assert.equal(bad.isError, true); assert.match(bad.content[0].text, /exactly one seed/);
   assert.equal((await rpc('nothing')).error.code, -32601);
+});
+
+test('the Worker file exports only handlers: Cloudflare refuses to start it otherwise', () => {
+  assert.deepEqual(Object.keys(doors).sort(), ['default', 'wiki']);
+  for (const d of Object.values(doors)) assert.equal(typeof d.fetch, 'function');
+});
+
+test('the wiki asks for its agents without a token; a caller that may only read leaves no trace', async () => {
+  const h = await hosted(12);
+  const ask = async (write, method, params) => (await (await doors.wiki.fetch(new Request('https://m.example/mcp', { method: 'POST', headers: { 'x-wiki-agent': 'muse', 'x-wiki-write': write ? '1' : '0' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), h.env)).json()).result;
+  const names = async write => (await ask(write, 'tools/list')).tools.map(t => t.name);
+  assert.deepEqual(await names(false), ['find_ancestors', 'open_board', 'list_boards', 'index_info']);
+  assert.equal((await names(true)).length, 6);
+  const events = () => h.env.DB.raw.prepare('SELECT actor, kind FROM events').all().map(e => ({ ...e }));
+  const find = write => ask(write, 'tools/call', { name: 'find_ancestors', arguments: { image_id: id(0), k: 2, context: 'poster' } });
+  const got = JSON.parse((await find(false)).content[0].text);
+  assert.deepEqual(got.results.map(r => r.image_id), [id(1), id(2)]); assert.deepEqual(events(), []);
+  assert.equal((await ask(false, 'tools/call', { name: 'record_feedback', arguments: { context: 'poster', kind: 'used', image_ids: [id(1)] } })).isError, true);
+  assert.deepEqual(events(), []);
+  await find(true); assert.deepEqual(events(), [{ actor: 'muse', kind: 'seen' }, { actor: 'muse', kind: 'seen' }]);
 });

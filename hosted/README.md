@@ -20,6 +20,13 @@ The copy can be deleted and filled again. Only feedback and boards are born ther
 Free tier, measured with 6,510 images on a local D1: first fill about 20,000 rows written plus one per thumbnail (100,000 a day are free), a sync without changes 6 written and 13,000 read,
 one answer about 220 read (a phrase 16,000; 5 million a day are free).
 
+## What it costs
+
+$0 while it fits Cloudflare's free plan, and on that plan nothing can be billed: past a limit it refuses instead (limits read 2026-12-24). The thumbnails are rows in the D1 database `muser`
+(table `thumbs`), nowhere else. At the 200,000-byte ceiling per thumbnail 6,510 of them would be 1.3 GB, over the 500 MB a free database holds; 22 repo screenshots made
+the same way were 6 KB on average and 15 KB at most, which is 40 to 100 MB. Photographs are likely larger: `muser sync-hosted` on the real library gives the true number. On the paid
+plan storage above the 5 GB included for the whole account is $0.75 per GB a month.
+
 ## Put it online (once, needs the Cloudflare login)
 
 ```bash
@@ -32,11 +39,11 @@ Put the `database_id` it prints into `wrangler.toml`, then:
 ```bash
 npx wrangler d1 execute muser --remote --file schema.sql
 ```
-Make one token for the Mac (`push`) and one per agent (`read`). This prints a token and the entry for it; run it once per name:
+Make one token, for the Mac (`push`). Agents need none: they come through the llm-wiki MCP (below). This prints the token and the entry for it:
 ```bash
 python3 -c 'import hashlib,json,secrets,sys; t=secrets.token_urlsafe(32); print("token:", t); print(json.dumps({sys.argv[1]: {"sha256": hashlib.sha256(t.encode()).hexdigest(), "role": sys.argv[2]}}))' lappy-heavy push
 ```
-Join the entries into one JSON object and give that as the secret (only hashes are stored; taking an entry out ends that token):
+Give the entry as the secret (only the hash is stored; taking it out ends that token):
 ```bash
 npx wrangler secret put TOKENS
 ```
@@ -56,8 +63,10 @@ It sends only what changed, goes on where it stopped, and refuses to delete over
 
 ## Use it
 
-- MCP: `https://.../mcp`, header `Authorization: Bearer <token>`: `find_ancestors`, `record_feedback`, `save_board`, `open_board`, `list_boards`, `index_info`. claude.ai itself wants an OAuth login, which this does not have yet;
-  Claude Code and other clients that can send a header work.
+- Agents: through the llm-wiki MCP, as `muser_find_ancestors`, `muser_record_feedback`, `muser_save_board`, `muser_open_board`, `muser_list_boards`, `muser_index_info` (Conner, 2026-12-24).
+  The wiki Worker calls the `wiki` entrypoint here over a service binding, which nothing on the internet can reach, and decides itself who may ask: only a connection that may read every wiki project.
+  To turn it on, deploy this Worker, then set `MUSER_URL` and the `MUSER` binding in central-wiki-v2 `wrangler.production.toml` and deploy that one.
+- MCP without the wiki: `https://.../mcp`, header `Authorization: Bearer <token>`, the same tools without `muser_`. For the Mac or a test; add a `read` entry to `TOKENS` if ever needed.
 - HTTP: `POST /api/ancestors` (`image_id` | `image_b64` | `text`, `k`, `context`, `exclude`, `max_junk`, `min_aesthetic`, `allow_nsfw`), `POST /api/feedback`, `GET|POST /api/boards`, `GET /api/boards/<id>`, `GET /api/status`.
 - Thumbnail links work without a token, for one day.
 

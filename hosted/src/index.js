@@ -1,288 +1,43 @@
-// Muser when the Mac is off (CEN-76): a private, read-mostly copy of the library that answers seed -> ancestors.
-//
-// The Mac makes everything (vectors, records, thumbnails) and pushes it here (`muser sync-hosted`, muser/hosted.py). This copy can be deleted and
-// pushed again at any time; the only things born here are feedback events and boards, which the Mac fetches back at its next sync.
-// Nothing here can turn a new picture or a phrase into a vector. Such a seed gets a status that says so, never a silent empty list.
+// The Worker's two doors. Cloudflare starts a Worker only when every export of this file is a handler, so everything else lives in core.js.
+//   default  the public address: thumbnails by signed link, everything else with a token of TOKENS (the Mac pushes through here)
+//   wiki     the llm-wiki Worker, through a service binding with entrypoint = "wiki". Not reachable from the internet, so it needs no token:
+//            the wiki has already decided who may ask (CEN-76; Conner 2026-12-24: agents search Muser through the llm-wiki MCP)
+import { caller, findAncestors, listBoards, openBoard, push, recordFeedback, refuse, Refused, saveBoard, status, thumb } from './core.js';
 import { mcp } from './mcp.js';
 
-export const COUNT = 9, MOST = 60, POOL = 100, JUNK_MAX = 70, NSFW = 0.9;   // POOL: the most neighbours Vectorize gives at once
-const KINDS = ['seen', 'used', 'rejected'], EXCLUDE = ['rejected', 'seen', 'none'];
-const IMAGE_ID = /^img_[0-9a-f]{32}$/, DAY_MS = 86_400_000;
+const body = request => request.json().catch(() => refuse(400, 'not JSON'));
 
-export class Refused extends Error { constructor(status, message) { super(message); this.status = status; } }
-const refuse = (status, message) => { throw new Refused(status, message); };
-const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
-const sha256 = async data => hex(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? new TextEncoder().encode(data) : data));
-const bytes = b64 => { try { return Uint8Array.from(atob(b64), c => c.charCodeAt(0)); } catch { return refuse(400, 'not base64'); } };
-const now = () => new Date().toISOString().slice(0, 19) + 'Z';
-const uid = () => crypto.randomUUID().replaceAll('-', '');
-const marks = n => Array(n).fill('?').join(',');
-const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
-const list = (v, name) => Array.isArray(v) ? v : refuse(400, `${name} must be a list`);
-
-/** Rows of `sql` (with one `IN (??)`) for any number of ids: D1 takes at most 100 bound values in a statement. */
-async function rowsFor(env, sql, ids) {
-  const parts = chunks([...new Set(ids)], 90);
-  if (!parts.length) return [];
-  const got = await env.DB.batch(parts.map(p => env.DB.prepare(sql.replace('??', marks(p.length))).bind(...p)));
-  return got.flatMap(r => r.results);
-}
-
-// ---- who is asking ---------------------------------------------------------------------------------------------------------------------------
-// TOKENS = {"claude": {"sha256": "<hash of the token>", "role": "read"}, "lappy-heavy": {..., "role": "push"}}. Missing or broken: nobody gets in.
-async function caller(request, env) {
-  const token = (request.headers.get('authorization') || '').match(/^Bearer (.+)$/)?.[1];
-  let known = {};
-  try { known = JSON.parse(env.TOKENS || '{}'); } catch { /* nobody */ }
-  const h = token && await sha256(token);
-  const who = h && Object.entries(known).find(([, t]) => t?.sha256 === h);
-  if (!who) refuse(401, 'a valid token is needed');
-  return { name: who[0], role: who[1].role };
-}
-
-/** Thumbnail links work without a token (an <img> cannot send one) but only for a day. A change of TOKENS ends them all. */
-async function sign(env, id, until) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.TOKENS), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${id}.${until}`))).slice(0, 40);
-}
-
-async function thumb(env, url, id) {
-  const until = Number(url.searchParams.get('until')), sig = url.searchParams.get('sig') || '';
-  if (!env.TOKENS || !(until > Date.now()) || sig !== await sign(env, id, until)) refuse(403, 'this link has ended; search again');
-  const row = await env.DB.prepare('SELECT webp FROM thumbs WHERE image_id = ?').bind(id).first();
-  if (!row) refuse(404, 'no thumbnail');
-  return new Response(new Uint8Array(row.webp), { headers: { 'content-type': 'image/webp', 'cache-control': 'private, max-age=86400' } });
-}
-
-// ---- the search ------------------------------------------------------------------------------------------------------------------------------
-const meta = async env => Object.fromEntries((await env.DB.prepare('SELECT key, value FROM meta').all()).results.map(r => [r.key, r.value]));
-
-/** What a project already turned down (or saw): the last of used/rejected counts, as in muser/feedback.py. */
-async function excluded(env, context, what) {
-  if (!EXCLUDE.includes(what)) refuse(400, `exclude must be one of ${EXCLUDE.join(', ')}`);
-  if (!context || what === 'none') return new Set();
-  if (what === 'seen') return new Set((await env.DB.prepare('SELECT DISTINCT image_id FROM events WHERE context_id = ?').bind(context).all()).results.map(r => r.image_id));
-  const rows = (await env.DB.prepare("SELECT image_id, kind FROM events WHERE context_id = ? AND kind != 'seen' ORDER BY at, seq").bind(context).all()).results;
-  const last = new Map(rows.map(r => [r.image_id, r.kind]));
-  return new Set([...last].filter(([, k]) => k === 'rejected').map(([i]) => i));
-}
-
-/** Similarity, then only taking things away; no ranking of its own (muser/ancestors.py `pick`). `rows` stay in the search's order. */
-export function pick(rows, k, { seedId, skip = new Set(), allowNsfw = false, maxJunk = JUNK_MAX, minAesthetic = null } = {}) {
-  const taken = [], left = {}, gone = new Set();
-  for (const r of rows) {
-    if (taken.length === k) break;
-    const why = r.image_id === seedId ? 'seed'
-      : skip.has(r.image_id) ? 'context'
-      : !allowNsfw && r.nsfw > NSFW ? 'nsfw'
-      : r.junk != null && r.junk >= maxJunk ? 'junk'
-      : minAesthetic != null && r.aesthetic != null && r.aesthetic < minAesthetic ? 'below min_aesthetic'
-      : gone.has(r.image_id) ? 'copy' : null;
-    if (why) { left[why] = (left[why] || 0) + 1; continue; }
-    taken.push(r); for (const c of JSON.parse(r.related)) gone.add(c);
+async function answered(work) {
+  try { return await work(); } catch (e) {
+    if (e instanceof Refused) return Response.json({ error: e.message }, { status: e.status });
+    console.error(e);
+    return Response.json({ error: 'the hosted copy failed; the log says why' }, { status: 500 });
   }
-  return { taken, left };
-}
-
-const WORD = /[\p{L}\p{N}]{3,}/gu;
-const words = text => [...new Set((text || '').toLowerCase().match(WORD) || [])];
-
-export async function findAncestors(env, origin, req) {
-  const given = ['text', 'image_id', 'image_b64'].filter(n => typeof req[n] === 'string' && req[n].trim());
-  if (given.length !== 1) refuse(400, 'give exactly one seed: text, image_id or image_b64');
-  const kind = given[0], k = req.k ?? COUNT;
-  if (!Number.isInteger(k) || k < 1 || k > MOST) refuse(400, `k must be 1 to ${MOST}`);
-  const m = await meta(env);
-  const answer = { status: 'ok', hosted: true, seed: { kind }, model: m.model ?? null, index_version: m.index_version ?? null, indexed_through: m.indexed_through ?? null, results: [], left_out: {} };
-  if (!m.index_version) return { ...answer, status: 'not_yet_indexed', message: 'nothing has been pushed here yet; run `muser sync-hosted` on the Mac' };
-  const skip = await excluded(env, req.context?.trim(), req.exclude ?? 'rejected');
-
-  let order, score = new Map(), seedId = null, seedRow = null, asked = [];
-  if (kind === 'text') {
-    // his notes and the captions, by word. Not the search by meaning: that needs the encoder on the Mac.
-    answer.seed.text = req.text; asked = words(req.text);
-    answer.message = 'the Mac is not asked here, so a phrase is matched by its words in notes and captions, not by meaning. An image from the library as the seed gets the full search.';
-    order = asked.length ? (await env.DB.prepare('SELECT i.image_id FROM words JOIN images i ON i.n = words.rowid WHERE words MATCH ? ORDER BY bm25(words), i.image_id LIMIT ?')
-      .bind(asked.map(w => `"${w}"`).join(' OR '), POOL).all()).results.map(r => r.image_id) : [];
-  } else {
-    seedId = kind === 'image_id' ? req.image_id.trim() : 'img_' + (await sha256(bytes(req.image_b64.split(',').pop()))).slice(0, 32);
-    answer.seed.image_id = seedId;
-    const [v] = IMAGE_ID.test(seedId) ? await env.VECTORS.getByIds([seedId]) : [];
-    if (!v) {
-      if (kind === 'image_id') refuse(404, `no image here has the id ${seedId}`);
-      return { ...answer, status: 'not_yet_indexed', message: 'this picture is not in the hosted copy, and a new picture can only be taken in on the Mac. Save it to the library; it can be a seed here after the next sync.' };
-    }
-    const near = (await env.VECTORS.query(v.values, { topK: POOL })).matches;
-    order = near.map(n => n.id); score = new Map(near.map(n => [n.id, n.score]));
-  }
-  const rows = new Map((await rowsFor(env, 'SELECT * FROM images WHERE image_id IN (??)', [...order, ...(seedId ? [seedId] : [])])).map(r => [r.image_id, r]));
-  seedRow = rows.get(seedId);
-  // a vector whose row is gone is a delete still under way: leave it out
-  const { taken, left } = pick(order.map(i => rows.get(i)).filter(Boolean), k,
-    { seedId, skip, allowNsfw: req.allow_nsfw === true, maxJunk: req.max_junk ?? JUNK_MAX, minAesthetic: req.min_aesthetic ?? null });
-
-  const ids = taken.map(r => r.image_id), has = new Set((await rowsFor(env, 'SELECT image_id FROM thumbs WHERE image_id IN (??)', ids)).map(r => r.image_id));
-  const use = new Map((await rowsFor(env, "SELECT image_id, MAX(at) AS last, MAX(CASE WHEN kind = 'used' THEN context_id END) AS used_in FROM events WHERE image_id IN (??) GROUP BY image_id", ids)).map(r => [r.image_id, r]));
-  const until = Date.now() + DAY_MS;
-  for (const r of taken) {
-    const whys = JSON.parse(r.whys), first = whys.find(w => w.provenance === 'conner') ?? whys[0], u = use.get(r.image_id), s = score.get(r.image_id);
-    const match = asked.filter(w => words(whys.map(x => x.text).join(' ')).includes(w)), same = !!r.cluster && r.cluster === seedRow?.cluster;
-    answer.results.push({
-      image_id: r.image_id, score: s ?? null, folder: r.folder, file_date: r.day, width: r.width, height: r.height, junk: r.junk, aesthetic: r.aesthetic,
-      caption: r.caption ? { text: r.caption, provenance: 'derived' } : null, why: whys,
-      thumb_url: has.has(r.image_id) ? `${origin}/thumb/${r.image_id}?until=${until}&sig=${await sign(env, r.image_id, until)}` : null,
-      original_url: r.drive_file_id ? `https://drive.google.com/open?id=${encodeURIComponent(r.drive_file_id)}` : null,
-      card: {
-        why: first?.text ?? null, why_by: first?.provenance ?? null, why_at: first?.at?.slice(0, 10) ?? null,
-        inferred: first ? null : `inference: no why was saved. File dated ${r.day}, in ${r.folder}`, from: r.folder, date: r.day,
-        source: r.source_url ? { source_url: r.source_url, platform: r.platform } : null,
-        now: [s != null && `close to the seed (${s.toFixed(2)})`, match.length && `the note says ${match.map(w => `"${w}"`).join(', ')}`,
-          same && `same group as the seed (${r.cluster})`, u ? `last shown ${u.last.slice(0, 10)}` : 'not shown before'].filter(Boolean).join('; '),
-        tie: u?.used_in ? `used in ${u.used_in}` : r.cluster ? `in the group ${r.cluster}` : null,
-      },
-    });
-  }
-  answer.left_out = left;
-  // fewer than asked while the neighbour list was full: there may be more further out that this copy cannot reach
-  if (taken.length < k && order.length === POOL) answer.pool_exhausted = true;
-  answer.status = !taken.length ? 'empty' : kind === 'text' ? 'degraded_text' : 'ok';
-  if (answer.status === 'empty' && kind === 'text') answer.degraded = 'text';
-  return answer;
-}
-
-// ---- what is written here: feedback and boards -----------------------------------------------------------------------------------------------
-const contextOf = c => (typeof c === 'string' && c.trim()) || refuse(400, 'a context (project or session name) is required');
-
-async function known(env, ids) {
-  for (const i of ids) if (!IMAGE_ID.test(i)) refuse(400, `not an image id: ${i}`);
-  const have = new Set((await rowsFor(env, 'SELECT image_id FROM images WHERE image_id IN (??)', ids)).map(r => r.image_id));
-  const lost = ids.filter(i => !have.has(i));
-  if (lost.length) refuse(404, `no image here has the id ${lost[0]}`);
-}
-
-const addEvent = (env, e, origin) => env.DB.prepare('INSERT OR IGNORE INTO events (event_id, image_id, kind, context_id, at, actor, note, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-  .bind(e.event_id, e.image_id, e.kind, e.context_id, e.at, e.actor ?? null, e.note ?? null, origin);
-const addBoard = (env, b, origin) => env.DB.prepare('INSERT OR IGNORE INTO boards (board_id, context_id, created_at, body, origin) VALUES (?, ?, ?, ?, ?)')
-  .bind(b.board_id, b.context_id, b.created_at, JSON.stringify(b), origin);
-
-export async function recordFeedback(env, actor, { context, kind, image_ids, note }) {
-  const context_id = contextOf(context), ids = [...new Set(list(image_ids, 'image_ids'))];
-  if (!KINDS.includes(kind)) refuse(400, `kind must be one of ${KINDS.join(', ')}`);
-  await known(env, ids);
-  const at = now();
-  if (ids.length) await env.DB.batch(ids.map(image_id => addEvent(env, { event_id: 'ev_' + uid(), image_id, kind, context_id, at, actor, note }, 'hosted')));
-  return { recorded: ids.length, kind, context: context_id };
-}
-
-export async function saveBoard(env, actor, { context, images, title, query, seed }) {
-  const context_id = contextOf(context), its = list(images, 'images'), ids = its.map(i => i?.image_id);
-  if (!ids.length) refuse(400, 'a board needs at least one image');
-  if (new Set(ids).size !== ids.length) refuse(400, 'the same image is on the board twice');
-  await known(env, ids);
-  const m = await meta(env);
-  const board = { schema_version: 1, board_id: 'board_' + uid().slice(0, 12), context_id, title: title ?? null, seed: seed ?? null, query: query ?? null, model: m.model ?? null,
-    index_version: m.index_version ?? null, image_ids: ids, why_notes: Object.fromEntries(its.filter(i => i.why).map(i => [i.image_id, String(i.why)])), files: {}, created_at: now(), actor };
-  await env.DB.batch([addBoard(env, board, 'hosted'), ...ids.map(image_id => addEvent(env, { event_id: 'ev_' + uid(), image_id, kind: 'used', context_id, at: board.created_at, actor, note: board.board_id }, 'hosted'))]);
-  return board;
-}
-
-export async function listBoards(env, context) {
-  const q = context ? env.DB.prepare('SELECT body FROM boards WHERE context_id = ? ORDER BY created_at DESC, board_id DESC LIMIT 200').bind(context) : env.DB.prepare('SELECT body FROM boards ORDER BY created_at DESC, board_id DESC LIMIT 200');
-  return (await q.all()).results.map(r => { const b = JSON.parse(r.body); return { board_id: b.board_id, context_id: b.context_id, title: b.title, images: b.image_ids.length, created_at: b.created_at }; });
-}
-
-export async function openBoard(env, id) {
-  const row = await env.DB.prepare('SELECT body FROM boards WHERE board_id = ?').bind(id ?? '').first();
-  return row ? JSON.parse(row.body) : refuse(404, `no board ${id}`);
-}
-
-export async function status(env) {
-  const m = await meta(env), n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM images) AS images, (SELECT COUNT(*) FROM boards) AS boards').first();
-  return { hosted: true, status: m.index_version ? 'ok' : 'not_yet_indexed', ...n, model: m.model ?? null, index_version: m.index_version ?? null, indexed_through: m.indexed_through ?? null, pushed_at: m.pushed_at ?? null,
-    text_search: 'by words in notes and captions only; the search by meaning needs the Mac' };
-}
-
-// ---- the producer's side ---------------------------------------------------------------------------------------------------------------------
-const COLUMNS = ['image_id', 'digest', 'folder', 'day', 'caption', 'whys', 'cluster', 'related', 'junk', 'nsfw', 'aesthetic', 'width', 'height', 'drive_file_id', 'source_url', 'platform'];
-
-async function push(env, url, request, what) {
-  const get = request.method === 'GET';
-  if (what === 'state' && get) {         // what is here, so that only what changed is sent
-    const rows = (await env.DB.prepare('SELECT image_id, digest FROM images WHERE image_id > ? ORDER BY image_id LIMIT 5000').bind(url.searchParams.get('after') || '').all()).results;
-    return { images: Object.fromEntries(rows.map(r => [r.image_id, r.digest])), next: rows.length === 5000 ? rows.at(-1).image_id : null, copy: (await meta(env)).copy ?? null };
-  }
-  if (what === 'outbox' && get) {        // born here, for the Mac to keep
-    const after = n => Number(url.searchParams.get(n)) || 0;
-    const ev = (await env.DB.prepare("SELECT * FROM events WHERE origin = 'hosted' AND seq > ? ORDER BY seq LIMIT 1000").bind(after('event')).all()).results;
-    const bo = (await env.DB.prepare("SELECT seq, body FROM boards WHERE origin = 'hosted' AND seq > ? ORDER BY seq LIMIT 100").bind(after('board')).all()).results;
-    return { events: ev, boards: bo.map(b => ({ seq: b.seq, ...JSON.parse(b.body) })) };
-  }
-  const thumbOf = what.match(/^thumb\/(img_[0-9a-f]{32})$/)?.[1];
-  if (thumbOf && request.method === 'PUT') {
-    const data = await request.arrayBuffer();
-    if (!data.byteLength || data.byteLength > 200_000) refuse(413, 'a thumbnail is 1 to 200000 bytes');
-    await env.DB.prepare('INSERT OR REPLACE INTO thumbs (image_id, webp) VALUES (?, ?)').bind(thumbOf, data).run();
-    return { ok: true };
-  }
-  if (request.method !== 'POST') refuse(404, 'no such thing');
-  const b = await request.json().catch(() => refuse(400, 'not JSON'));
-  if (what === 'images') {               // the vector goes first: a row is only here when its vector is
-    const rows = list(b.rows, 'rows'), model = (await meta(env)).model;
-    if (!b.model || model && model !== b.model) refuse(409, `this copy holds vectors of ${model}; vectors of another model need a new, empty one (README, "Another model")`);
-    // `copy` names this filling: after a rebuild the list of what was born here starts at 1 again, and the Mac must not go on at its old place
-    if (!model) await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO meta VALUES ('copy', ?)").bind(uid()), env.DB.prepare("INSERT OR IGNORE INTO meta VALUES ('model', ?)").bind(b.model)]);
-    for (const r of rows) if (!IMAGE_ID.test(r.image_id) || !r.digest) refuse(400, 'a row needs image_id and digest');
-    const vec = rows.filter(r => r.vector).map(r => ({ id: r.image_id, values: [...new Float32Array(bytes(r.vector).buffer)] }));
-    if (vec.length) await env.VECTORS.upsert(vec);
-    await env.DB.batch(rows.flatMap(r => [
-      env.DB.prepare(`INSERT INTO images (${COLUMNS}) VALUES (${marks(COLUMNS.length)}) ON CONFLICT (image_id) DO UPDATE SET ${COLUMNS.slice(1).map(c => `${c} = excluded.${c}`)}`).bind(...COLUMNS.map(c => c === 'whys' || c === 'related' ? JSON.stringify(r[c] ?? []) : r[c] ?? null)),
-      env.DB.prepare('DELETE FROM words WHERE rowid = (SELECT n FROM images WHERE image_id = ?)').bind(r.image_id),
-      env.DB.prepare('INSERT INTO words (rowid, text) SELECT n, ? FROM images WHERE image_id = ?').bind([...(r.whys ?? []).map(w => w.text), r.caption].filter(Boolean).join('\n'), r.image_id),
-    ]));
-    return { rows: rows.length, vectors: vec.length };
-  }
-  if (what === 'feedback') {
-    const all = [...list(b.events, 'events').map(e => addEvent(env, e, 'local')), ...list(b.boards, 'boards').map(x => addBoard(env, x, 'local'))];
-    if (all.length) await env.DB.batch(all);
-    return { ok: true };
-  }
-  if (what === 'delete') {               // the rows first: from then on no search shows it, even if the rest fails
-    const ids = list(b.ids, 'ids');
-    if (ids.length) await env.DB.batch(chunks(ids, 90).flatMap(p => ['words WHERE rowid IN (SELECT n FROM images WHERE image_id IN (??))', 'images WHERE image_id IN (??)', 'thumbs WHERE image_id IN (??)']
-      .map(q => env.DB.prepare('DELETE FROM ' + q.replace('??', marks(p.length))).bind(...p))));
-    if (ids.length) await env.VECTORS.deleteByIds(ids);
-    return { deleted: ids.length };
-  }
-  if (what === 'done') {
-    await env.DB.batch([['index_version', b.index_version], ['indexed_through', b.indexed_through], ['pushed_at', now()]].filter(([, v]) => v).map(([key, v]) => env.DB.prepare('INSERT OR REPLACE INTO meta VALUES (?, ?)').bind(key, String(v))));
-    return status(env);
-  }
-  return refuse(404, 'no such thing');
 }
 
 export default {
-  async fetch(request, env) {
+  fetch: (request, env) => answered(async () => {
     const url = new URL(request.url), path = url.pathname;
-    try {
-      const pic = path.match(/^\/thumb\/(img_[0-9a-f]{32})$/)?.[1];
-      if (pic && request.method === 'GET') return await thumb(env, url, pic);
-      const who = await caller(request, env);
-      if (path.startsWith('/push/')) {
-        if (who.role !== 'push') refuse(403, 'this token may search, not push');
-        return Response.json(await push(env, url, request, path.slice(6)));
-      }
-      const post = request.method === 'POST' ? await request.json().catch(() => refuse(400, 'not JSON')) : null;
-      if (path === '/mcp') return post ? await mcp(env, url.origin, who.name, post) : new Response(null, { status: 405 });
-      if (path === '/api/ancestors' && post) return Response.json(await findAncestors(env, url.origin, post));
-      if (path === '/api/feedback' && post) return Response.json(await recordFeedback(env, who.name, post));
-      if (path === '/api/boards') return Response.json(post ? await saveBoard(env, who.name, post) : { boards: await listBoards(env, url.searchParams.get('context')) });
-      if (path.startsWith('/api/boards/') && !post) return Response.json(await openBoard(env, path.slice(12)));
-      if (path === '/api/status' && !post) return Response.json(await status(env));
-      refuse(404, 'no such thing');
-    } catch (e) {
-      if (e instanceof Refused) return Response.json({ error: e.message }, { status: e.status });
-      console.error(e);
-      return Response.json({ error: 'the hosted copy failed; the log says why' }, { status: 500 });
+    const pic = path.match(/^\/thumb\/(img_[0-9a-f]{32})$/)?.[1];
+    if (pic && request.method === 'GET') return thumb(env, url, pic);
+    const who = await caller(request, env);
+    if (path.startsWith('/push/')) {
+      if (who.role !== 'push') refuse(403, 'this token may search, not push');
+      return Response.json(await push(env, url, request, path.slice(6)));
     }
-  },
+    const post = request.method === 'POST' ? await body(request) : null;
+    if (path === '/mcp') return post ? await mcp(env, url.origin, { name: who.name, write: true }, post) : new Response(null, { status: 405 });
+    if (path === '/api/ancestors' && post) return Response.json(await findAncestors(env, url.origin, post));
+    if (path === '/api/feedback' && post) return Response.json(await recordFeedback(env, who.name, post));
+    if (path === '/api/boards') return Response.json(post ? await saveBoard(env, who.name, post) : { boards: await listBoards(env, url.searchParams.get('context')) });
+    if (path.startsWith('/api/boards/') && !post) return Response.json(await openBoard(env, path.slice(12)));
+    if (path === '/api/status' && !post) return Response.json(await status(env));
+    return refuse(404, 'no such thing');
+  }),
+};
+
+/** One JSON-RPC message, with who asks in x-wiki-agent and whether they may write in x-wiki-write. The host of the URL is this Worker's public one: thumbnail links are made from it. */
+export const wiki = {
+  fetch: (request, env) => answered(async () => mcp(env, new URL(request.url).origin,
+    { name: decodeURIComponent(request.headers.get('x-wiki-agent') || 'llm-wiki'), write: request.headers.get('x-wiki-write') === '1' }, await body(request))),
 };
