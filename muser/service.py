@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from . import ancestors, card
 from .source import source as _source
-from .index import IMAGE_EXTS, MetaFilter, MuserIndex, uid_for
+from .index import IMAGE_EXTS, MetaFilter, MuserIndex, spellings as _spellings, uid_for
 from .ingest import Ingest
 from .registry import DEFAULT_MODEL, load_model, model_names
 
@@ -2068,11 +2068,12 @@ def create_app(model: str = DEFAULT_MODEL):
     _ingest = Ingest(IMAGE_EXTS, lambda: state.index.sizes(state.model_name), _ingest_add, MUSER_HOME)
 
     @app.get("/api/ocr")
-    def ocr_find(q: str, k: int = 60):
+    def ocr_find(q: str, k: int = 60, folder: str | None = None):
         """Images whose own text has every word of `q` (CEN-79, muser/ocr.py). `read` = how many were read so far."""
         from . import ocr
         have = state.index.sizes(state.model_name)
-        hits = ocr.find(q, max(1, min(k, 500)), lambda p: p in have and not _hidden(p))
+        under = tuple(str(f).rstrip(os.sep) + os.sep for f in _spellings(folder)) if folder else ("",)
+        hits = ocr.find(q, max(1, min(k, 500)), lambda p: p in have and p.startswith(under) and not _hidden(p))
         return {"available": ocr.backend() is not None, "read": len(ocr._SIDE.entries()), "indexed": len(have),
                 "results": [{**h, "name": os.path.basename(h["path"]), "uid": uid_for(h["path"])} for h in hits]}
 

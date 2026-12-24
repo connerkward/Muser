@@ -23,6 +23,7 @@ import {
   folders,
   findAncestors,
   fullDataUri,
+  findText,
   imageRecord,
   notYet,
   saveImage,
@@ -493,6 +494,32 @@ export function createServer(): McpServer {
         },
         content,
       };
+    },
+  );
+
+  server.tool(
+    "find_text",
+    "Images that have these words written in them: posters, screenshots, book pages. Exact words, not meaning. " +
+      "Machine-read text can be wrong, and only images that were read are found; the answer says how many that is.",
+    {
+      words: z.string().describe("The words to look for, in any order"),
+      folder: z.string().optional().describe("Only under this folder"),
+      k: z.number().optional().describe("How many images at most (default 24)"),
+    },
+    async ({ words, folder, k }) => {
+      await ensureService();
+      const a = await findText({ q: words, k: String(k ?? 24), ...(folder ? { folder } : {}) });
+      const lines = [
+        `${a.results.length} found; ${a.read} of ${a.indexed} images have been read` +
+          (a.read ? "" : " (the user can run `muser ocr`)"),
+        ...a.results.map((r, i) => `${i + 1}. ${r.path}\n   ${r.line}`),
+      ];
+      const content: Array<{ type: "text"; text: string } | ImageBlock> = [{ type: "text", text: lines.join("\n") }];
+      const sheet = a.results.length
+        ? await contactSheet(a.results.map((r) => r.path), { cols: 3, cell: 384, max: LLM_SHEET_MAX })
+        : null;
+      if (sheet) content.push({ type: "image", data: sheet.base64, mimeType: "image/jpeg" });
+      return { content };
     },
   );
 

@@ -14,6 +14,7 @@ Tools
   renders ImageContent (Claude Desktop, etc.) shows a gallery.
 - ``find_ancestors(text | image_path | image_base64 | image_id)`` — a seed in, about nine of one's own
   images out, without copies or junk, each with its id, folder, date and notes (``muser/ancestors.py``).
+- ``find_text(words)`` — images that have these words written in them (``muser/ocr.py``).
 - ``image_record(image_id | image_path)`` — everything known about one image, each field with its source.
 - ``save_image(image_path | image_base64, why)`` — keep an image and one line on why, searchable at once
   (``muser/ingest.py``).
@@ -258,6 +259,20 @@ def _not_yet() -> str:
     if i["state"] == "error":
         return f' New files are not coming in: {i["error"] or "missing folder " + ", ".join(i["missing_folders"])}.'
     return ""
+
+
+@mcp.tool()
+def find_text(words: str, k: int = 24, folder: str | None = None) -> list:
+    """Images that have these words written in them: posters, screenshots, book pages. Exact words, not meaning.
+
+    Machine-read text can be wrong, and only images that were read are found; the answer says how many that is.
+    """
+    ensure_service()
+    q = {"q": words, "k": max(1, min(k, 60)), **({"folder": folder} if folder else {})}
+    a = _get_json("/api/ocr?" + urllib.parse.urlencode(q))
+    head = f'{len(a["results"])} found; {a["read"]} of {a["indexed"]} images have been read' + (
+        "" if a["read"] else " (the user can run `muser ocr`)")
+    return ["\n".join([head, *(f'{i}. {r["path"]}\n   {r["line"]}' for i, r in enumerate(a["results"], 1))])] + _thumbs(a["results"][:24])
 
 
 @mcp.tool()

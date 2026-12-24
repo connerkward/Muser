@@ -75,4 +75,7 @@ def test_through_the_api(client, imgs, side, monkeypatch):  # noqa: F811
     ocr.scan(imgs)
     r = client.get("/api/ocr", params={"q": "night"}).json()
     assert [x["path"] for x in r["results"]] == [imgs[0]] and r["read"] == r["indexed"] == len(imgs)
+    folder = str(__import__("pathlib").Path(imgs[0]).parent)
+    assert len(client.get("/api/ocr", params={"q": "night", "folder": folder}).json()["results"]) == 1
+    assert client.get("/api/ocr", params={"q": "night", "folder": folder + "x"}).json()["results"] == []
     assert client.get("/api/image-detail", params={"uid": r["results"][0]["uid"]}).json()["ocr"] == "Opening Night"

@@ -123,13 +123,15 @@ def find(query: str, limit: int = 60, keep=lambda path: True) -> list[dict]:
     if not words:
         return []
     tests = [re.compile(r"(?<!\w)" + re.escape(w)) if w.isascii() else re.compile(re.escape(w)) for w in words]     # Chinese has no gaps between words
-    phrase, hits = " ".join(words), []
-    for (path, _, _), e in _SIDE.entries().items():
+    phrase, hits, seen = " ".join(words), [], set()
+    for (path, _, _), e in sorted(_SIDE.entries().items()):
         text = e.get("text")
         if not text or private(path):
             continue
         low = text.casefold()
-        if all(t.search(low) for t in tests) and keep(path):
+        if e.get("h") not in seen and all(t.search(low) for t in tests) and keep(path):
+            if e.get("h"):
+                seen.add(e["h"])            # one card for exact copies
             line = max(text.split("\n"), key=lambda s: sum(bool(t.search(s.casefold())) for t in tests))
             hits.append((phrase not in " ".join(re.findall(r"\w+", low)), path, line))
     return [{"path": p, "line": line} for _, p, line in sorted(hits)[:limit]]

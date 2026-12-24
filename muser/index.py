@@ -84,6 +84,12 @@ def as_on_disk(path: str | Path) -> str:
     return str(out)
 
 
+def spellings(folder: str | Path) -> list[str]:
+    """A folder as typed and as on disk: rows keep the spelling they were indexed under."""
+    typed = str(Path(folder).expanduser().resolve())
+    return list(dict.fromkeys((typed, as_on_disk(typed))))
+
+
 def _fold(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
@@ -506,9 +512,8 @@ class MuserIndex:
         before (otherwise an out-of-folder top-k could return nothing in-folder)."""
         if not folder:
             return None
-        typed = str(Path(folder).expanduser().resolve())
         ranges = []
-        for spelled in dict.fromkeys((typed, as_on_disk(typed))):      # rows keep the spelling they were indexed under
+        for spelled in spellings(folder):
             prefix = spelled.rstrip(os.sep) + os.sep
             lo = prefix.replace("'", "''")
             hi = (prefix[:-1] + chr(ord(os.sep) + 1)).replace("'", "''")

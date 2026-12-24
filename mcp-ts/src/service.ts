@@ -205,6 +205,15 @@ export async function notYet(): Promise<string> {
   return "";
 }
 
+export interface TextHits {
+  /** How many images were read for their text so far, of how many. */
+  read: number;
+  indexed: number;
+  results: { path: string; line: string }[];
+}
+/** GET /api/ocr: images that have these words written in them (muser/ocr.py). */
+export const findText = (q: Record<string, string>) => sendJson<TextHits>(`/api/ocr?${new URLSearchParams(q)}`);
+
 /** GET /api/record: everything known about one image, each field with its source (muser/records.py). */
 export const imageRecord = (q: { image_id?: string; path?: string }) =>
   sendJson<Record<string, unknown>>(`/api/record?${new URLSearchParams(q as Record<string, string>)}`);

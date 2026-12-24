@@ -1346,7 +1346,7 @@
     <button class="x" id="composeClose" title="Exit compose mode">×</button>
   </div>
   <div class="searchbar">
-    <input id="q" placeholder="Describe what you're looking for — e.g. “a person on a snowy mountain”" autocomplete="off" autofocus />
+    <input id="q" placeholder="Describe what you're looking for — e.g. “a person on a snowy mountain”" title="Put words in &quot;quotes&quot; to find images that have them written in them" autocomplete="off" autofocus />
     <input id="neg" class="neg" placeholder="Exclude (concept to push away from)…" title="Subtracted from the query vector — CLIP can't read 'not X' in the main box; this field does it as embedding-space arithmetic" autocomplete="off" />
     <button class="imgbtn" id="uploadBtn" type="button" title="Search by uploading an image — find visually similar">🖼</button>
     <button class="primary" id="go">Search</button>
@@ -1356,7 +1356,7 @@
        string and reuses the existing search. Hidden unless body.cbar-on. -->
   <div class="cbar" id="cbar">
     <div class="cbar-scroll" id="cbarScroll">
-      <input class="centry" id="cbarEntry" placeholder="type a concept…  (- to exclude · drag to weight)" autocomplete="off" spellcheck="false" />
+      <input class="centry" id="cbarEntry" placeholder="type a concept…  (- to exclude · drag to weight · &quot;words in the image&quot;)" autocomplete="off" spellcheck="false" />
     </div>
     <button class="imgbtn" id="cbUploadBtn" type="button" title="Search by uploading an image — find visually similar">🖼</button>
     <button class="primary" id="cbGo" type="button">Search</button>
@@ -2953,6 +2953,22 @@ function _wireThumbFade(img){
   }}).observe(g, {childList:true, subtree:true});
 })();
 
+const QUOTED = /^["“]([^"“”]+)["”]$/;
+// Images whose own text has these words (muser/ocr.py). Not the model: exact words, no ranking by likeness.
+async function searchWords(words, folder, forceClean){
+  const key = "words|"+words+"|"+folder;
+  if(key===_lastKey && !forceClean) return;
+  if(_searchAbort) _searchAbort.abort();
+  const mine = _searchAbort = new AbortController();
+  _mode="words"; _lastKey=key; _rendered=0; _hasMore=false; _resultTotal=null; _loading=false; showSkeletons(12);
+  let r;
+  try { r = await (await fetch(`/api/ocr?q=${enc(words)}&k=500${folder?`&folder=${enc(folder)}`:""}`, {signal:mine.signal})).json(); }
+  catch(e){ if(e.name==="AbortError") return; throw e; }
+  _renderHits({results: r.results, refinements: []});
+  if(!r.results.length) $("#empty").textContent = !r.read
+    ? "No image has been read for its text yet. In a terminal: muser ocr"
+    : `No image has the words “${words}” in it. ${r.read.toLocaleString()} of ${r.indexed.toLocaleString()} images have been read.`;
+}
 async function search(){
   if (_busy) return;  // overlay covers UI while the model is loading
   const forceClean = _forceClean; _forceClean = false;   // consume one-shot flag for all branches below
@@ -2970,6 +2986,8 @@ async function search(){
   _showcaseActive = false;
   $("#empty").style.display="none";
   const folder=$("#scope").value.trim();
+  const said = q.match(QUOTED);                    // in quotes = words that stand in the image itself
+  if(said) return searchWords(said[1], folder, forceClean);
   const neg=$("#neg").value.trim();
   const negS = parseFloat($("#negStrength").value);
   const fParams = filterParamString();
@@ -3985,6 +4003,7 @@ function _buildCard(h){
   const scoreTitle = (h._blendPct != null) ? "aesthetic-blend score (relative to top of this ranking)"
     : (h.prob!=null ? "match probability (SigLIP-calibrated)" : "cosine similarity");
   const dupes=h.dupe_count||1;
+  const words = h.line != null;       // found by the text in it: show that line, there is no score
   const badge = dupes>1 ? `<span class="dupe" title="${dupes} copies — click to see all">${dupes} copies</span>` : "";
   const aib = aiBadge(h.ai_pct);
   // Outpaintings: variant-count badge. Clicking the thumb drills into all N re-rolls
@@ -4011,9 +4030,9 @@ function _buildCard(h){
   const _tsz = window._OUTPAINT ? Math.max(THUMB, 1080) : THUMB;
   const thumbSrc = _thumbFitSrc(`/api/thumb?path=${enc(h.path)}&size=${_tsz}`, _masonryOn() || !!window._OUTPAINT);
   c.innerHTML=`
-    <div class="thumb"><span class="scoreb" title="${scoreTitle}">${pct}</span>${badge}${albumBadge}${aib}<img decoding="async" fetchpriority="high" src="${thumbSrc}" title="${h.name} · uid:${uid}"></div>
+    <div class="thumb">${words ? "" : `<span class="scoreb" title="${scoreTitle}">${pct}</span>`}${badge}${albumBadge}${aib}<img decoding="async" fetchpriority="high" src="${thumbSrc}" title="${h.name} · uid:${uid}"></div>
     <div class="meta"><div class="name" title="${h.path}${uid?' · uid:'+uid:''}">${h.name}</div>
-      <div class="bar"><i style="width:${pct}%"></i></div></div>
+      ${words ? `<div class="dfact">${esc(h.line)}</div>` : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>
     <div class="foot">
       <button class="add" data-path="${h.path.replace(/"/g, '&quot;')}" title="Add to selection (session cart)">${cartHas(h.path) ? "× Added" : "+ Add"}</button>
       <span class="more">
@@ -6899,7 +6918,7 @@ function _cbMkWord(c){
   const ac = c.s<0 ? "var(--neg-c)" : "var(--pos)";
   const wd = document.createElement("span");
   wd.className = "cword"; wd.style.setProperty("--cc", ac);
-  wd.innerHTML = `${c.s<0 ? '<span class="cneg">-</span>' : ''}${c.t}`
+  wd.innerHTML = `${c.s<0 ? '<span class="cneg">-</span>' : ''}${esc(c.t)}`
     + `<span class="ccw"></span><span class="crm" title="remove">×</span>`;
   const cw = wd.querySelector(".ccw");
   const paint = () => { wd.style.fontSize = _cbClamp(15+c.w*15,15,30)+"px";
@@ -6954,14 +6973,15 @@ function cbParse(text){
 }
 function _cbCommit(){
   const v = $("#cbarEntry").value.trim(); if (!v) return;
-  const toks = cbParse(v); if (toks.length) _CBTOK.push(...toks);
+  if (QUOTED.test(v)) _CBTOK.push({t:v, w:1, s:1});        // words written in the image: one piece, commas and all
+  else { const toks = cbParse(v); if (toks.length) _CBTOK.push(...toks); }
   $("#cbarEntry").value = ""; cbRender(); cbApply();
 }
 function _cbWire(){
   const entry = $("#cbarEntry"), bar = $("#cbar");
   if (!entry || entry._cbWired) return; entry._cbWired = true;
   entry.addEventListener("keydown", e => {
-    if (e.key===","||e.key==="Enter"){ e.preventDefault(); _cbCommit(); }
+    if (e.key==="Enter" || (e.key==="," && !/^["“]/.test(entry.value.trim()))){ e.preventDefault(); _cbCommit(); }
     else if (e.key==="Backspace" && !entry.value && _CBTOK.length){ _CBTOK.pop(); cbRender(); cbApply(); }
   });
   // Paste a multi-concept prompt ("chair, metal -retro") → split straight into chips.
