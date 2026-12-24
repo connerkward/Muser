@@ -1102,7 +1102,7 @@ def create_app(model: str = DEFAULT_MODEL):
 
     @app.get("/api/personal/export-status")
     def personal_export_status():
-        """Pending human-labeled exports: reference (move) / in_between (copy)."""
+        """Pending human-labeled exports: reference / in_between (both copied)."""
         from .personal import evaluate as _ev
         st = _ev.export_status()
         st.pop("pending_paths", None)   # counts only over the wire
@@ -1110,13 +1110,16 @@ def create_app(model: str = DEFAULT_MODEL):
 
     @app.post("/api/personal/export-to-main")
     def personal_export_to_main():
-        """MOVE human-'reference' images out of personal into the main library
-        tree; COPY human-'in_between' (live in both). Then ask the MAIN muser
+        """COPY human-'reference' and human-'in_between' images into the main library
+        tree; the originals stay. Then ask the MAIN muser
         instance (port 7777) to index the export folder."""
         if not _is_personal_instance():
             raise HTTPException(403, "personal instance only")
         from .personal import evaluate as _ev
-        res = _ev.export_to_main()
+        try:
+            res = _ev.export_to_main()
+        except FileNotFoundError as e:
+            raise HTTPException(409, str(e))
         try:
             import urllib.request
             req = urllib.request.Request(

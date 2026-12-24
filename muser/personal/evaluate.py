@@ -208,15 +208,15 @@ def flagged() -> dict:
 
 
 # ---- export human-tagged images to the MAIN (aesthetic) library ----------------
-# Human "reference" = saved inspiration, not my life → it belongs in the main
-# corpus and NOT in personal: the file is MOVED (personal index entry goes dead
-# and is hidden/purged automatically). Human "in_between" = a personal photo
-# that's also aesthetically strong → it lives in BOTH: the file is COPIED.
-# A manifest records every src → {dst, mode} so re-runs are idempotent and a
-# move is reversible (move the file back, delete the manifest entry).
-EXPORT_ROOT = os.path.expanduser("~/ideas-syncthing/from-personal")
+# Human "reference" = saved inspiration, not my life; human "in_between" = a
+# personal photo that's also aesthetically strong. Both belong in the main corpus,
+# and both are COPIED: the Takeout originals stay where they are (MUS-3).
+# A manifest records every src -> {dst, mode} so re-runs are idempotent. Entries
+# with mode "move" are from before 2026-12-24 and are still honoured in training.
+LIBRARY = os.path.expanduser("~/ideas-syncthing/proj-muser-topo/proj-muser")
+EXPORT_ROOT = os.path.join(LIBRARY, "from-personal")
 EXPORT_MANIFEST = data_file("export_manifest.json")
-_EXPORT_MODE = {"reference": "move", "in_between": "copy"}
+_EXPORT_BUCKETS = ("reference", "in_between")
 
 
 def _load_manifest() -> dict:
@@ -230,10 +230,10 @@ def export_status() -> dict:
     """Counts of human reference/in_between labels not yet exported."""
     labels = _load_labels()
     manifest = _load_manifest()
-    pending = {b: [] for b in _EXPORT_MODE}
+    pending = {b: [] for b in _EXPORT_BUCKETS}
     for p, e in labels.items():
         b = e.get("label")
-        if b in _EXPORT_MODE and p not in manifest and os.path.exists(p):
+        if b in _EXPORT_BUCKETS and p not in manifest and os.path.exists(p):
             pending[b].append(p)
     return {"pending": {b: len(v) for b, v in pending.items()},
             "pending_paths": pending, "exported": len(manifest), "dest": EXPORT_ROOT}
@@ -243,11 +243,10 @@ REF_VECTORS_NPZ = data_file("exported_ref_vectors.npz")
 
 
 def _snapshot_ref_vectors(paths) -> int:
-    """Persist the SigLIP embeddings of about-to-be-MOVED reference images.
-    Moving a file eventually purges its row from the personal index — which
-    would silently drop the example from the personal-vs-reference training set,
-    draining the reference class as the user curates. The npz keeps every
-    exported reference example trainable forever (path → 1152-d fp16)."""
+    """Persist the SigLIP embeddings of exported reference images. If an original
+    is later deleted, its row leaves the personal index, which would silently drop
+    the example from the personal-vs-reference training set. The npz keeps every
+    exported reference example trainable (path → 1152-d fp16)."""
     if not paths:
         return 0
     import numpy as np
@@ -285,19 +284,20 @@ def _snapshot_ref_vectors(paths) -> int:
 
 
 def export_to_main() -> dict:
-    """MOVE human-'reference' / COPY human-'in_between' images into the main
-    library tree (EXPORT_ROOT/<bucket>/). Collision-safe, manifest-tracked.
-    The caller asks the main instance to index EXPORT_ROOT afterwards."""
+    """COPY human-'reference' and human-'in_between' images into the main library
+    tree (EXPORT_ROOT/<bucket>/); the originals are never touched. Collision-safe,
+    manifest-tracked. Raises FileNotFoundError when the library folder is not there,
+    instead of making a new tree nobody looks at. The caller asks the main instance
+    to index EXPORT_ROOT afterwards."""
     import hashlib
     import shutil
+    if not os.path.isdir(LIBRARY):
+        raise FileNotFoundError(f"main library folder not found: {LIBRARY}")
     st = export_status()
-    # Snapshot embeddings of reference images BEFORE moving them — keeps the
-    # exported examples in the training set after the index purges their rows.
     _snapshot_ref_vectors(st["pending_paths"].get("reference", []))
     manifest = _load_manifest()
     done = {"reference": 0, "in_between": 0}
     for bucket, paths in st["pending_paths"].items():
-        mode = _EXPORT_MODE[bucket]
         dest_dir = os.path.join(EXPORT_ROOT, bucket.replace("_", "-"))
         os.makedirs(dest_dir, exist_ok=True)
         for src in paths:
@@ -308,18 +308,15 @@ def export_to_main() -> dict:
                 h = hashlib.blake2b(src.encode(), digest_size=4).hexdigest()
                 dst = os.path.join(dest_dir, f"{stem}-{h}{ext}")
             try:
-                if mode == "move":
-                    shutil.move(src, dst)
-                else:
-                    shutil.copy2(src, dst)
+                shutil.copy2(src, dst)
             except OSError:
                 continue
-            manifest[src] = {"dst": dst, "mode": mode}
+            manifest[src] = {"dst": dst, "mode": "copy"}
             done[bucket] += 1
     tmp = EXPORT_MANIFEST.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(manifest))
     os.replace(tmp, EXPORT_MANIFEST)
-    return {"moved_reference": done["reference"], "copied_in_between": done["in_between"],
+    return {"copied_reference": done["reference"], "copied_in_between": done["in_between"],
             "total_exported": len(manifest), "dest": EXPORT_ROOT}
 
 

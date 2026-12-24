@@ -436,10 +436,9 @@ scores, facets, captions — never mixes with the aesthetic library). `personal/
   model → `delete_model.npz` + `delete_pred.json`). ~98% precision @P≥0.7.
 - `people.py` — **curated people** over the raw face clusters: name / merge (path-anchored so names
   survive a re-cluster); a named person force-buckets their photos **personal** (write-through to
-  personalness.json, reversible). `export_to_main()` MOVES human-`reference` images into the main
-  library (`~/ideas-syncthing/from-personal/`) and COPIES `in_between` (lives in both); a manifest
-  + `exported_ref_vectors.npz` keep moved images as reference training examples (resolved live from
-  the main DB, npz fallback). `evaluate.py` — bucket labels + dispositions (`delete`/`keep`/`depri`),
+  personalness.json, reversible). `export_to_main()` COPIES human-`reference` and `in_between` images into the
+  main library (`evaluate.LIBRARY`/from-personal; refuses when that folder is missing); originals are never moved
+  (MUS-3). A manifest + `exported_ref_vectors.npz` keep them as reference training examples. `evaluate.py` — bucket labels + dispositions (`delete`/`keep`/`depri`),
   hardened per **human-labeled-data-rule** (fail-loud on corrupt read, write-lock, anti-shrink
   guard, rolling `.bak`).
 
@@ -467,8 +466,8 @@ scores, facets, captions — never mixes with the aesthetic library). `personal/
   eval-flag,eval-flagged,flag-bulk,set-bucket,set-bucket-bulk,train,learning-curve,classes,
   cleanup-status,cleanup-scan,cleanup-train,delete-candidates,trash,trash-files,export-status,
   export-to-main,hide-flagged}` + `/api/faces`, `/api/face-cluster`, `/api/person`, `/api/faces/{name,merge,unname}`.
-- **Training-data invariant:** moving (reference→main) or trashing (delete) a file never drops it from
-  model training — reference moves keep their embedding via the manifest+npz link to the main corpus;
+- **Training-data invariant:** exporting (reference→main) or trashing (delete) a file never drops it from
+  model training — exported references keep their embedding via the manifest+npz link to the main corpus;
   deletes keep theirs via the tag-time snapshot + retained flag. Train ONLY on the user's own
   Takeout labels (incl. exported refs) — never the general main corpus (distribution-bias trap).
   **`faces.py` gotcha:** `_load_npz` must materialize `z["X"]`/`z["ids"]` ONCE (lazy NpzFile re-reads

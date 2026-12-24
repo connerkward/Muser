@@ -6199,14 +6199,15 @@ async function evRefreshExport(){
     const n=(s.pending.reference||0)+(s.pending.in_between||0);
     const b=$("#evExport");
     b.style.display = n ? "" : "none";
-    b.textContent = `→ main library (move ${s.pending.reference||0} ref · copy ${s.pending.in_between||0} in·b)`;
+    b.textContent = `→ main library (copy ${s.pending.reference||0} ref · ${s.pending.in_between||0} in·b)`;
   }catch(e){}
 }
 $("#evExport").onclick=async()=>{
   const b=$("#evExport"); b.disabled=true;
   try{
-    const r=await (await fetch("/api/personal/export-to-main",{method:"POST"})).json();
-    toast(`moved ${r.moved_reference} reference · copied ${r.copied_in_between} in-between → main library (${r.main_index})`);
+    const res=await fetch("/api/personal/export-to-main",{method:"POST"}), r=await res.json();
+    if(!res.ok) toast("export failed: "+(r.detail||res.status));
+    else toast(`copied ${r.copied_reference} reference · ${r.copied_in_between} in-between → main library (${r.main_index})`);
   }catch(e){ toast("export failed"); }
   b.disabled=false; evRefreshExport();
 };
