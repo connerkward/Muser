@@ -24,10 +24,15 @@ import {
   fullDataUri,
   getStatus,
   indexFolder,
+  listBoards,
+  openBoard,
+  recordFeedback,
+  saveBoard,
   search,
   searchColor,
   searchUpload,
   thumbDataUri,
+  type Exclude,
   type Refinement,
   type SearchHit,
   type SearchResponse,
@@ -188,6 +193,7 @@ async function galleryResult(
   folder: string,
   results: GalleryHit[],
   refinements?: Refinement[],
+  leftOut?: string,
 ) {
   const list = results.length
     ? results
@@ -196,7 +202,9 @@ async function galleryResult(
           return `${i + 1}. ${h.path} (${((h.prob ?? h.score) * 100).toFixed(1)}%${ai})`;
         })
         .join("\n")
-    : "No matches found. Index some images first with index_folder.";
+    : leftOut
+      ? `No matches left after leaving out what was already ${leftOut}. Try other words, or exclude="none".`
+      : "No matches found. Index some images first with index_folder.";
   const meta = await buildLlmMeta(mode, query, folder, results, refinements);
 
   const content: Array<
@@ -254,6 +262,32 @@ async function galleryResult(
   };
 }
 
+/** Shared by the three search tools. */
+const CONTEXT_INPUT = {
+  context: z
+    .string()
+    .optional()
+    .describe(
+      "Project or session name. Results then leave out images rejected in it (see record_feedback), and what " +
+        "this search returns is remembered as seen.",
+    ),
+  exclude: z
+    .enum(["rejected", "seen", "none"])
+    .optional()
+    .describe("With a context: leave out 'rejected' images (default), everything already 'seen', or 'none'."),
+};
+
+/** What a search left out, for the message when nothing remains. */
+const leftOut = (context?: string, exclude: Exclude = "rejected") =>
+  context && exclude !== "none" ? `${exclude} in "${context}"` : undefined;
+
+/** Remember a search's results as seen in its context. A failure here never costs the search. */
+async function markSeen(context: string | undefined, results: SearchHit[]): Promise<void> {
+  if (context && results.length) {
+    await recordFeedback(context, "seen", results.map((h) => h.path)).catch(() => undefined);
+  }
+}
+
 export function createServer(): McpServer {
   const server = new McpServer({ name: "muser", version: "0.2.0" });
 
@@ -297,10 +331,11 @@ export function createServer(): McpServer {
           .describe("Reorder by AI-likelihood: 'ai' = most-AI first, 'ai_asc' = least-AI first. Omit for relevance order."),
         min_short_side: z.number().optional().describe("Only images whose shorter side is at least this many px"),
         max_long_side: z.number().optional().describe("Only images whose longer side is at most this many px"),
+        ...CONTEXT_INPUT,
       },
       _meta: { ui: { resourceUri: RESOURCE_URI } },
     },
-    async ({ folder, query, k, ai_min, ai_max, sort, match, min_short_side, max_long_side }) => {
+    async ({ folder, query, k, ai_min, ai_max, sort, match, min_short_side, max_long_side, context, exclude }) => {
       await ensureService();
       if (folder) {
         // Ensure the requested folder is in the index before searching it.
@@ -314,8 +349,11 @@ export function createServer(): McpServer {
         match,
         min_short_side,
         max_long_side,
+        context,
+        exclude,
       });
-      return galleryResult("text", query, folder ?? "", await attachThumbs(results), refinements);
+      await markSeen(context, results);
+      return galleryResult("text", query, folder ?? "", await attachThumbs(results), refinements, leftOut(context, exclude));
     },
   );
 
@@ -338,13 +376,17 @@ export function createServer(): McpServer {
           .describe("With multiple colors: 'all' (default) requires every color present; 'any' best single match."),
         folder: z.string().optional().describe("Optional folder path to scope results to."),
         k: z.number().optional().describe("How many results to return (default 24)"),
+        ...CONTEXT_INPUT,
       },
       _meta: { ui: { resourceUri: RESOURCE_URI } },
     },
-    async ({ hex, mode, folder, k }) => {
+    async ({ hex, mode, folder, k, context, exclude }) => {
       await ensureService();
-      const { query, results, refinements } = await searchColor(hex, k ?? 24, folder, mode ?? "all");
-      return galleryResult("color", query, folder ?? "", await attachThumbs(results), refinements);
+      const { query, results, refinements } = await searchColor(
+        hex, k ?? 24, folder, mode ?? "all", context, exclude,
+      );
+      await markSeen(context, results);
+      return galleryResult("color", query, folder ?? "", await attachThumbs(results), refinements, leftOut(context, exclude));
     },
   );
 
@@ -365,24 +407,111 @@ export function createServer(): McpServer {
         filename: z.string().optional().describe("Original filename (for logging only)."),
         folder: z.string().optional().describe("Optional folder path to scope results to."),
         k: z.number().optional().describe("How many results to return (default 24)"),
+        ...CONTEXT_INPUT,
       },
       _meta: { ui: { resourceUri: RESOURCE_URI } },
     },
-    async ({ image_base64, filename, folder, k }) => {
+    async ({ image_base64, filename, folder, k, context, exclude }) => {
       await ensureService();
       const { results, refinements }: SearchResponse = await searchUpload(
         image_base64,
         filename ?? "upload.img",
         k ?? 24,
         folder,
+        context,
+        exclude,
       );
+      await markSeen(context, results);
       return galleryResult(
         "image",
         `image: ${filename ?? "(uploaded)"}`,
         folder ?? "",
         await attachThumbs(results),
         refinements,
+        leftOut(context, exclude),
       );
+    },
+  );
+
+  // ---- Feedback and boards (muser/feedback.py) ------------------------------
+  server.tool(
+    "record_feedback",
+    "Remember that images were used or rejected in a project, so later searches with the same context do not " +
+      "bring rejected ones back. The last word wins: marking a rejected image 'used' brings it back.",
+    {
+      context: z.string().describe("Project or session name, the same one given to the searches"),
+      kind: z.enum(["seen", "used", "rejected"]),
+      paths: z.array(z.string()).min(1).describe("Image paths as returned by a search"),
+      note: z.string().optional().describe("Why"),
+    },
+    async ({ context, kind, paths, note }) => {
+      await ensureService();
+      const { recorded } = await recordFeedback(context, kind, paths, note);
+      return { content: [{ type: "text", text: `Recorded ${recorded} image(s) as ${kind} in "${context}".` }] };
+    },
+  );
+
+  server.tool(
+    "save_board",
+    "Save a final selection of images as a board: their order, a note on why each was picked, and the search it " +
+      "came from. A saved board never changes and can be cited by its id. Its images are recorded as used.",
+    {
+      context: z.string().describe("Project or session name"),
+      images: z
+        .array(z.object({ path: z.string(), why: z.string().optional().describe("Why this image was picked") }))
+        .min(1)
+        .describe("The images in board order"),
+      title: z.string().optional(),
+      query: z.string().optional().describe("The text that was searched for"),
+      seed_path: z.string().optional().describe("The image that was searched from, if any"),
+    },
+    async (board) => {
+      await ensureService();
+      const b = await saveBoard(board);
+      return { content: [{ type: "text", text: `Saved ${b.board_id} (${b.image_ids.length} images).` }] };
+    },
+  );
+
+  registerAppTool(
+    server,
+    "open_board",
+    {
+      title: "Open board",
+      description: "Open a saved board in the gallery, exactly as it was saved. Find its id with list_boards.",
+      inputSchema: { board_id: z.string() },
+      _meta: { ui: { resourceUri: RESOURCE_URI } },
+    },
+    async ({ board_id }) => {
+      await ensureService();
+      const { board, results, missing } = await openBoard(board_id);
+      const hits = await attachThumbs(results);
+      const lines = results.map((h, i) => `${i + 1}. ${h.path}${h.why ? ` (${h.why})` : ""}`);
+      if (missing.length) lines.push(`Not found on disk any more: ${missing.join(", ")}`);
+      const content: Array<{ type: "text"; text: string } | ImageBlock> = [
+        { type: "text", text: `${JSON.stringify(board, null, 2)}\n\n${lines.join("\n")}` },
+      ];
+      const sheet = await contactSheet(results.map((h) => h.path), { cols: 6, cell: 256, max: LLM_SHEET_MAX });
+      if (sheet) content.push({ type: "image", data: sheet.base64, mimeType: "image/jpeg" });
+      return {
+        structuredContent: {
+          mode: "board", folder: "", query: board.query ?? "", title: board.title ?? board.context_id, results: hits,
+        },
+        content,
+      };
+    },
+  );
+
+  server.tool(
+    "list_boards",
+    "List saved boards, newest first: id, project, title, date and number of images.",
+    { context: z.string().optional().describe("Only this project's boards") },
+    async ({ context }) => {
+      await ensureService();
+      const { boards } = await listBoards(context);
+      const lines = boards.map(
+        (b) => `${b.board_id} · ${b.context_id} · ${b.title ?? "(untitled)"} · ${b.created_at} · ${b.image_ids.length} images`,
+      );
+      return { content: [{ type: "text", text: lines.join("\n") || "No boards saved." }] };
     },
   );
 

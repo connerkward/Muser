@@ -155,6 +155,8 @@ and lets you **expand** it into the side panel:
 | `index_folder`  | Index / re-index a folder of images.                           |
 | `index_info`    | Report index stats.                                            |
 | `search_images` | Search by description and open the gallery UI (an _MCP App_).  |
+| `record_feedback` | Mark images used or rejected in a project; searches given the same `context` leave rejected ones out. |
+| `save_board` / `open_board` / `list_boards` | Save a selection with notes on why; it reopens exactly as saved. |
 
 The MCP server is a thin HTTP client of `muser serve` and auto-spawns it if it's not
 already running. Run over HTTP instead of stdio with `muser-mcp --http`

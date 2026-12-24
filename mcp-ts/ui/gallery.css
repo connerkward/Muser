@@ -520,3 +520,12 @@ input[type="color"] {
   line-height: 1;
 }
 .lightbox .x:hover { color: #fff; }
+
+/* On a board: why the image was picked (wraps in full, unlike the file name). */
+.meta .why {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}

@@ -10,7 +10,7 @@ Architecture (CEN-78, supersedes parity): lappy-heavy MUSER is sole producer and
 4. CEN-76 Worker + Vectorize + D1 + auth + Drive streaming (first Cloudflare work; needs Conner's account/token).
 5. CEN-74 retrieval endpoint and MCP `search_media` (seed image / image id / text -> ~9 ancestors).
 6. CEN-75 ingest watcher + capture-why + health/status endpoint.
-7. CEN-77 feedback + boards write-back (queues down to producer per CEN-78).
+7. CEN-77 feedback + boards write-back (queues down to producer per CEN-78). Local half done: `muser/feedback.py`, HTTP and MCP; the Worker side waits for CEN-76.
 
 ## Shared contracts (single definition; items must not redefine)
 **image_id**: `img_` + first 32 hex of sha256 of file bytes. Content-derived, so stable across moves/renames and identical for local and hosted. Drive file id and paths are attributes, not identity. Duplicate bytes = same id (hash dedupe, CEN-75).

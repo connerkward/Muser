@@ -116,6 +116,61 @@ export async function ensureService(maxWaitMs = 120_000): Promise<StatusResponse
   );
 }
 
+/** What a search with a context leaves out: rejected images (default), everything already seen, or nothing. */
+export type Exclude = "rejected" | "seen" | "none";
+export type FeedbackKind = "seen" | "used" | "rejected";
+
+export interface Board {
+  board_id: string;
+  context_id: string;
+  title: string | null;
+  seed: { text?: string; path?: string; image_id?: string } | null;
+  query: string | null;
+  model: string | null;
+  index_version: string | null;
+  image_ids: string[];
+  why_notes: Record<string, string>;
+  created_at: string;
+}
+export interface OpenedBoard {
+  board: Board;
+  results: (SearchHit & { image_id: string; why: string | null })[];
+  /** image_ids whose file can no longer be found. */
+  missing: string[];
+}
+
+async function sendJson<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, {
+    ...(body === undefined
+      ? {}
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!r.ok) throw new Error(`${path} ${r.status}: ${await r.text()}`);
+  return (await r.json()) as T;
+}
+
+/** POST /api/feedback: remember that images were seen, used or rejected in a project. */
+export const recordFeedback = (context: string, kind: FeedbackKind, paths: string[], note?: string) =>
+  sendJson<{ recorded: number; image_ids: string[] }>("/api/feedback", { context, kind, paths, note });
+
+/** POST /api/boards: save a selection; it never changes afterwards. */
+export const saveBoard = (board: {
+  context: string;
+  images: { path: string; why?: string }[];
+  title?: string;
+  query?: string;
+  seed_path?: string;
+}) => sendJson<Board>("/api/boards", board);
+
+/** GET /api/boards[/{id}] */
+export const listBoards = (context?: string) =>
+  sendJson<{ boards: Board[] }>(`/api/boards${context ? `?context=${encodeURIComponent(context)}` : ""}`);
+export const openBoard = (id: string) => sendJson<OpenedBoard>(`/api/boards/${encodeURIComponent(id)}`);
+
+const contextParams = (context?: string, exclude?: Exclude) =>
+  context ? `&context=${encodeURIComponent(context)}${exclude ? `&exclude=${exclude}` : ""}` : "";
+
 /** Optional filter/sort knobs that ride /api/search, exposed so MCP callers get
  *  the same filtering/sorting the web UI and CLI have. Default = clean kNN. */
 export interface SearchOpts {
@@ -125,6 +180,9 @@ export interface SearchOpts {
   match?: string;         // multi-concept (comma query) mode: "blend" | "all"
   min_short_side?: number;
   max_long_side?: number;
+  /** Project/session name: results leave out what was rejected there (see muser/feedback.py). */
+  context?: string;
+  exclude?: Exclude;
 }
 
 /** GET /api/search?q=&k=&folder=… — text query, optional folder scope + filters.
@@ -147,6 +205,7 @@ export async function search(
   if (opts.match && opts.match !== "blend") url += `&match=${encodeURIComponent(opts.match)}`;
   if (opts.min_short_side) url += `&min_short_side=${opts.min_short_side}`;
   if (opts.max_long_side) url += `&max_long_side=${opts.max_long_side}`;
+  url += contextParams(opts.context, opts.exclude);
   const r = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!r.ok) throw new Error(`/api/search ${r.status}: ${await r.text()}`);
   return (await r.json()) as SearchResponse;
@@ -160,8 +219,10 @@ export async function searchColor(
   k: number,
   folder?: string,
   mode: "all" | "any" = "all",
+  context?: string,
+  exclude?: Exclude,
 ): Promise<SearchResponse> {
-  let url = `${BASE}/api/search-color?hex=${encodeURIComponent(hex)}&k=${k}&mode=${mode}`;
+  let url = `${BASE}/api/search-color?hex=${encodeURIComponent(hex)}&k=${k}&mode=${mode}${contextParams(context, exclude)}`;
   if (folder) url += `&folder=${encodeURIComponent(folder)}`;
   const r = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!r.ok) throw new Error(`/api/search-color ${r.status}: ${await r.text()}`);
@@ -176,12 +237,16 @@ export async function searchUpload(
   filename: string,
   k: number,
   folder?: string,
+  context?: string,
+  exclude?: Exclude,
 ): Promise<SearchResponse> {
   const bytes = Buffer.from(base64, "base64");
   const form = new FormData();
   form.append("file", new Blob([bytes]), filename || "upload.img");
   form.append("k", String(k));
   if (folder) form.append("folder", folder);
+  if (context) form.append("context", context);
+  if (context && exclude) form.append("exclude", exclude);
   const r = await fetch(`${BASE}/api/search-upload`, {
     method: "POST",
     body: form,

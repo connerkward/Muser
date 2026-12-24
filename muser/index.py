@@ -126,6 +126,11 @@ class MuserIndex:
         t = self._open(model)
         return t.count_rows() if t else 0
 
+    def version(self, model: str) -> str | None:
+        """Which state of the index answered: the table's own version and its row count."""
+        t = self._open(model)
+        return f"v{t.version}/{t.count_rows()}" if t is not None else None
+
     def paths(self, model: str, under: str | None = None) -> list[str]:
         """All indexed image paths for a model, optionally restricted to a folder subtree."""
         t = self._open(model)

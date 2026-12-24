@@ -12,6 +12,10 @@ Tools
   scoped to images under ``folder``. Returns a text ranking (path, name, score)
   plus one base64 JPEG thumbnail per hit as image content, so any host that
   renders ImageContent (Claude Desktop, etc.) shows a gallery.
+- ``record_feedback(context, kind, paths)`` / ``save_board(context, images)`` /
+  ``open_board(board_id)`` / ``list_boards(context=None)`` — what was seen, used or rejected in a
+  project, and its saved selections (``muser/feedback.py``). A search given the same ``context``
+  leaves rejected images out.
 - ``index_folder(folder, recursive=True)`` — index a folder into the live index.
 - ``index_info()`` — model, indexed count, db path, available models.
 
@@ -120,7 +124,8 @@ def ensure_service() -> None:
 # Tools
 # --------------------------------------------------------------------------- #
 @mcp.tool()
-def search_images(query: str, k: int = 24, folder: str | None = None) -> list:
+def search_images(query: str, k: int = 24, folder: str | None = None,
+                  context: str | None = None, exclude: str = "rejected") -> list:
     """Semantic image search over the indexed library.
 
     Finds images matching a natural-language description (e.g. "a diagram",
@@ -133,16 +138,24 @@ def search_images(query: str, k: int = 24, folder: str | None = None) -> list:
         k: Number of results to return (default 24).
         folder: Optional absolute path — limit results to images under this
             directory (any depth). Omit to search the whole library.
+        context: Project or session name. Results then leave out images rejected
+            in it (see record_feedback), and what is returned is remembered as seen.
+        exclude: With a context: "rejected" (default), "seen" or "none".
     """
     ensure_service()
     params = {"q": query, "k": k}
     if folder:
         params["folder"] = folder
+    if context:
+        params.update(context=context, exclude=exclude)
     data = _get_json(f"/api/search?{urllib.parse.urlencode(params)}")
     results = data.get("results", [])
 
     if not results:
         where = f" under {folder}" if folder else ""
+        if context and exclude != "none":
+            return [f'No matches left for "{query}"{where} after leaving out what was {exclude} in "{context}". '
+                    'Try other words, or exclude="none".']
         return [f'No matches for "{query}"{where}. Is the library indexed for the current model?']
 
     scope = f" in {folder}" if folder else ""
@@ -152,7 +165,17 @@ def search_images(query: str, k: int = 24, folder: str | None = None) -> list:
         lines.append(f'{i}. {h["name"]}  —  {h["score"]:.3f}\n   {h["path"]}')
     content.append("\n".join(lines))
 
-    # Append one thumbnail per hit as image content (rendered by capable hosts).
+    if context:
+        try:
+            _post_json("/api/feedback", {"context": context, "kind": "seen", "paths": [h["path"] for h in results]})
+        except Exception:
+            pass  # never lose a search over its bookkeeping
+    return content + _thumbs(results)
+
+
+def _thumbs(results: list[dict]) -> list:
+    """One thumbnail per hit as image content (rendered by capable hosts)."""
+    content: list = []
     for h in results:
         try:
             tp = urllib.parse.urlencode({"path": h["path"], "size": 260})
@@ -162,6 +185,68 @@ def search_images(query: str, k: int = 24, folder: str | None = None) -> list:
             # Skip thumbnails that fail to render; text result still stands.
             continue
     return content
+
+
+@mcp.tool()
+def record_feedback(context: str, kind: str, paths: list[str], note: str | None = None) -> str:
+    """Remember that images were used or rejected in a project.
+
+    Later searches with the same context do not bring rejected ones back. The last
+    word wins: marking a rejected image "used" brings it back.
+
+    Args:
+        context: Project or session name, the same one given to the searches.
+        kind: "used", "rejected" or "seen".
+        paths: Image paths as returned by a search.
+        note: Why.
+    """
+    ensure_service()
+    r = _post_json("/api/feedback", {"context": context, "kind": kind, "paths": paths, "note": note})
+    return f'Recorded {r["recorded"]} image(s) as {kind} in "{context}".'
+
+
+@mcp.tool()
+def save_board(context: str, images: list[dict], title: str | None = None, query: str | None = None,
+               seed_path: str | None = None) -> str:
+    """Save a final selection as a board that never changes and can be cited by its id.
+
+    Its images are recorded as used.
+
+    Args:
+        context: Project or session name.
+        images: In board order, each {"path": ..., "why": why it was picked (optional)}.
+        title: Name of the board.
+        query: The text that was searched for.
+        seed_path: The image that was searched from, if any.
+    """
+    ensure_service()
+    b = _post_json("/api/boards", {"context": context, "images": images, "title": title,
+                                   "query": query, "seed_path": seed_path})
+    return f'Saved {b["board_id"]} ({len(b["image_ids"])} images).'
+
+
+@mcp.tool()
+def open_board(board_id: str) -> list:
+    """Open a saved board exactly as it was saved, with thumbnails. Find its id with list_boards."""
+    import json
+
+    ensure_service()
+    b = _get_json(f"/api/boards/{urllib.parse.quote(board_id, safe='')}")
+    lines = [json.dumps(b["board"], indent=2, ensure_ascii=False)]
+    lines += [f'{i}. {h["path"]}' + (f' ({h["why"]})' if h["why"] else "") for i, h in enumerate(b["results"], 1)]
+    if b["missing"]:
+        lines.append("Not found on disk any more: " + ", ".join(b["missing"]))
+    return ["\n".join(lines)] + _thumbs(b["results"])
+
+
+@mcp.tool()
+def list_boards(context: str | None = None) -> str:
+    """List saved boards, newest first; give a context for one project's only."""
+    ensure_service()
+    q = "?" + urllib.parse.urlencode({"context": context}) if context else ""
+    boards = _get_json(f"/api/boards{q}")["boards"]
+    return "\n".join(f'{b["board_id"]} · {b["context_id"]} · {b["title"] or "(untitled)"} · {b["created_at"]} · '
+                     f'{len(b["image_ids"])} images' for b in boards) or "No boards saved."
 
 
 @mcp.tool()

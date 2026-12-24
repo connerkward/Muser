@@ -148,6 +148,14 @@ See `REQUIREMENTS.md` for scope/decisions.
   falls back to SigLIP when a sidecar/path is missing. **Cluster names** are baked into
   `dinov3_clusters.json` as a `label` per cluster (a one-off gpt-4o-mini pass over each
   cluster's rep images — "bmw logo", "car interior", "modern architecture").
+- `muser/feedback.py` — **feedback events + boards** (CEN-77; stdlib, local). Per *context* (project/session
+  name): `~/.muser/feedback.jsonl`, append-only `seen|used|rejected` events, and `~/.muser/boards/<id>.json`,
+  written once, never changed. Keyed by `image_id` (content hash, `imagerecord.py`), so it survives model swaps,
+  re-indexing and moved files. `context=` + `exclude=rejected|seen|none` on /api/search, /api/search-image,
+  /api/search-upload and /api/search-color leave those images (or any grouped copy) out and still fill `k`
+  (`_in_context` in service.py). Last of used/rejected wins. Saving a board records its images as used. Endpoints:
+  GET|POST /api/feedback, GET|POST /api/boards, GET /api/boards/{id}. Both MCP servers expose it and record a
+  search's results as seen. Not in the web UI or the hosted replica yet.
 - `muser/albums.py` — **album facet** (outpaintings curation). Crops each outpainting to
   the fixed album-art box (`x∈[0.52,0.64] y∈[0.13,0.74]`, derived from cross-variant
   variance + confirmed by the ComfyUI outpaint pad), embeds the region (SigLIP), clusters

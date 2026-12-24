@@ -129,6 +129,28 @@ class PathReq(BaseModel):
     path: str
 
 
+class FeedbackReq(BaseModel):
+    context: str                 # project or session name
+    kind: str                    # seen | used | rejected
+    paths: list[str]
+    note: str | None = None
+    actor: str = "agent"
+
+
+class BoardImage(BaseModel):
+    path: str
+    why: str | None = None
+
+
+class BoardReq(BaseModel):
+    context: str
+    images: list[BoardImage]     # in board order
+    title: str | None = None
+    query: str | None = None     # the text searched for
+    seed_path: str | None = None  # the image searched from
+    actor: str = "agent"
+
+
 class ModelReq(BaseModel):
     name: str
 
@@ -1904,6 +1926,77 @@ def create_app(model: str = DEFAULT_MODEL):
         for r, p in zip(results, probs):
             r["prob"] = round(float(p), 4)
 
+    # ---- Feedback and boards (CEN-77, muser/feedback.py) ---------------------
+    from .feedback import Feedback, identify as _identify
+    _feedback = Feedback()
+
+    def _in_context(context: str | None, exclude: str, k: int, run):
+        """run(n) → results. With a context, over-fetch by the number of images to leave out, drop them
+        and trim back to k; without one this is just run(k)."""
+        if not context:
+            return run(k)
+        try:
+            out = _feedback.excluded(context, exclude)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return _feedback.drop(run(k + len(out)), out)[:k]
+
+    def _identified(paths):
+        found = []
+        for p in paths:
+            try:
+                found.append(_identify(p))
+            except OSError:
+                raise HTTPException(404, f"no such image: {p}")
+        return found
+
+    @app.post("/api/feedback")
+    def feedback_add(req: FeedbackReq):
+        images = {i["image_id"]: i for i in _identified(req.paths)}
+        try:
+            rows = _feedback.record(req.context, req.kind, list(images.values()), actor=req.actor, note=req.note)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"recorded": len(rows), "image_ids": [r["image_id"] for r in rows]}
+
+    @app.get("/api/feedback")
+    def feedback_list(context: str | None = None):
+        return {"events": _feedback.events(context), "unreadable_lines": _feedback.unreadable()}
+
+    @app.post("/api/boards")
+    def board_save(req: BoardReq):
+        # Saving a board also records its images as `used` in the same context.
+        images = [{**i, "why": b.why} for i, b in zip(_identified([b.path for b in req.images]), req.images)]
+        seed = None
+        if req.seed_path:
+            seed = _identified([req.seed_path])[0]
+        elif req.query:
+            seed = {"text": req.query}
+        try:
+            board = _feedback.save_board(
+                req.context, images, title=req.title, seed=seed, query=req.query, actor=req.actor,
+                model=state.model_name, index_version=state.index.version(state.model_name))
+            _feedback.record(req.context, "used", images, actor=req.actor, note=board["board_id"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return board
+
+    @app.get("/api/boards")
+    def board_list(context: str | None = None):
+        return {"boards": _feedback.list_boards(context)}
+
+    @app.get("/api/boards/{board_id}")
+    def board_open(board_id: str):
+        # The board exactly as saved, plus where its files are now. `results` is shaped like a search's
+        # so the same gallery can draw it, in board order.
+        board = _feedback.board(board_id)
+        if board is None:
+            raise HTTPException(404, f"no such board: {board_id}")
+        at = _feedback.locate(board, lambda: state.index.paths(state.model_name))
+        results = [{"path": at[i], "name": os.path.basename(at[i]), "score": 1.0, "dupes": [at[i]], "dupe_count": 1,
+                    "image_id": i, "why": board["why_notes"].get(i)} for i in board["image_ids"] if at[i]]
+        return {"board": board, "results": results, "missing": [i for i in board["image_ids"] if not at[i]]}
+
     @app.get("/api/search")
     def search(q: str, k: int = 24, dedup: bool = True, method: str = "embed", folder: str | None = None,
                neg: str | None = None, neg_strength: float = 0.5, demo: int = 0,
@@ -1914,7 +2007,8 @@ def create_app(model: str = DEFAULT_MODEL):
                min_long_side: int | None = None, max_long_side: int | None = None,
                min_aspect: float | None = None, max_aspect: float | None = None,
                min_filesize: int | None = None, max_filesize: int | None = None,
-               tsize: int = 540):
+               tsize: int = 540, context: str | None = None, exclude: str = "rejected"):
+        # context/exclude: leave out what was rejected (or "seen") in that project; see _in_context.
         # tsize: the client's thumbnail pixel size (round(280*DPR)); used to pre-warm the
         #   thumb cache at the exact size the grid will request, so cards load together.
         # ai_min: keep only results with GRIP AI-likelihood % >= ai_min (0 = off).
@@ -1958,14 +2052,16 @@ def create_app(model: str = DEFAULT_MODEL):
             negs.append(("girl", 1.0))
         if match == "all" and len(pos) >= 2:
             # Match-all (intersection): each concept must be strongly present.
-            results = _search_match_all(pos, negs, k, folder, meta, neg_strength, ai_min, ai_max, sort)
+            results = _in_context(context, exclude, k, lambda n: _search_match_all(
+                pos, negs, n, folder, meta, neg_strength, ai_min, ai_max, sort))
         else:
             # Blend (default): weighted sum of positive concept vectors − negatives.
             if len(pos) == 1 and not negs and pos[0][1] == 1.0:
                 qv = emb.embed_queries([pos[0][0]])[0]   # plain single-vector fast path
             else:
                 qv = _blend_vector(emb, pos, negs, neg_strength)
-            results = _run_search(qv, k, dedup, method, folder, meta=meta, ai_min=ai_min, ai_max=ai_max, sort=sort)
+            results = _in_context(context, exclude, k, lambda n: _run_search(
+                qv, n, dedup, method, folder, meta=meta, ai_min=ai_min, ai_max=ai_max, sort=sort))
         refinements = _refinements([r["path"] for r in results], q)
         _warm_thumbs([r["path"] for r in results], size=tsize)  # parallel pre-warm
         return {"query": q, "model": state.model_name, "results": results,
@@ -2004,7 +2100,8 @@ def create_app(model: str = DEFAULT_MODEL):
                      min_short_side: int | None = None, max_short_side: int | None = None,
                      min_long_side: int | None = None, max_long_side: int | None = None,
                      min_aspect: float | None = None, max_aspect: float | None = None,
-                     min_filesize: int | None = None, max_filesize: int | None = None):
+                     min_filesize: int | None = None, max_filesize: int | None = None,
+                     context: str | None = None, exclude: str = "rejected"):
         # Image-to-image search: embed the file at `path`, find nearest neighbors
         # in the index. Works for any file PIL can open — doesn't need to be indexed.
         # `space=dinov2` (optional) ranks in the stored DINOv2 space instead of
@@ -2016,6 +2113,8 @@ def create_app(model: str = DEFAULT_MODEL):
         if space == "dinov2":
             results = _dinov2_results(path, k)
             if results is not None:
+                if context:
+                    results = _in_context(context, exclude, k, lambda n: _dinov2_results(path, n))
                 refinements = _refinements([r["path"] for r in results], os.path.basename(path))
                 return {"query": f"image: {os.path.basename(path)}", "ref_path": path,
                         "model": "dinov2", "space": "dinov2",
@@ -2030,7 +2129,7 @@ def create_app(model: str = DEFAULT_MODEL):
             min_aspect=min_aspect, max_aspect=max_aspect,
             min_filesize=min_filesize, max_filesize=max_filesize,
         )
-        results = _run_search(qv, k, dedup, method, folder, meta=meta)
+        results = _in_context(context, exclude, k, lambda n: _run_search(qv, n, dedup, method, folder, meta=meta))
         # Filter the reference image itself out of its own results.
         results = [r for r in results if r["path"] != path]
         refinements = _refinements([r["path"] for r in results], os.path.basename(path))
@@ -2084,6 +2183,8 @@ def create_app(model: str = DEFAULT_MODEL):
         file: UploadFile = File(...),
         k: int = Form(default=60),
         folder: str | None = Form(default=None),
+        context: str | None = Form(default=None),
+        exclude: str = Form(default="rejected"),
     ):
         # Image-to-image search from an UPLOADED image (file picker in the search
         # bar) rather than an indexed path. Multipart form-data only (`file`,
@@ -2108,7 +2209,8 @@ def create_app(model: str = DEFAULT_MODEL):
                 qv = emb.embed_images([tmp.name])[0]
             except Exception:
                 raise HTTPException(400, "could not decode uploaded image")
-            results = _run_search(qv, k, dedup=True, method="embed", folder=folder)
+            results = _in_context(context, exclude, k, lambda n: _run_search(
+                qv, n, dedup=True, method="embed", folder=folder))
             return {"query": "image: (uploaded)", "model": state.model_name,
                     "results": results, "refinements": []}
         finally:
@@ -3107,7 +3209,8 @@ def create_app(model: str = DEFAULT_MODEL):
         return results
 
     @app.get("/api/search-color")
-    def search_color(hex: str, k: int = 24, folder: str | None = None, mode: str = "all"):
+    def search_color(hex: str, k: int = 24, folder: str | None = None, mode: str = "all",
+                     context: str | None = None, exclude: str = "rejected"):
         # Rank indexed images by how much of `hex` they contain — LAB palette
         # distance, no model. `hex` accepts a COMMA-SEPARATED list of #rrggbb
         # colors; with >1, `mode` aggregates them: "all" (default) requires every
@@ -3130,8 +3233,8 @@ def create_app(model: str = DEFAULT_MODEL):
             raise HTTPException(400, "hex must be one or more comma-separated #rrggbb")
         if mode not in ("all", "any"):
             raise HTTPException(400, "mode must be 'all' or 'any'")
-        pairs = _color.search_multi(rgbs, k=k * 2, folder=folder, mode=mode)
-        results = _facet_results(pairs)[:k]
+        results = _in_context(context, exclude, k, lambda n: _facet_results(
+            _color.search_multi(rgbs, k=n * 2, folder=folder, mode=mode))[:n])
         query = "+".join(f"#{h}" for h in hs)
         return {"query": query, "model": state.model_name, "results": results, "refinements": []}
 

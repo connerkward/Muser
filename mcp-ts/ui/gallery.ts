@@ -30,10 +30,14 @@ export interface Hit {
   aesthetic_v25?: number;
   hps_v21?: number;
   aesthetic?: number;
+  /** On a board: why this image was picked. */
+  why?: string | null;
 }
 export interface Payload {
   /** Which search produced these results — selects the active tab on render. */
-  mode?: "text" | "color" | "image";
+  mode?: "text" | "color" | "image" | "board";
+  /** On a board: its title. A board keeps its saved order, so it has no blend control. */
+  title?: string;
   folder: string;
   query: string;
   results: Hit[];
@@ -489,6 +493,7 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
   const blendBox = document.getElementById("blend") as HTMLDivElement | null;
   let blend = loadBlend();
   let lastResults: Hit[] = [];
+  let isBoard = false;
 
   const blendKey = (h: Hit): number =>
     BLEND_METRICS.reduce((sum, m) => {
@@ -502,6 +507,7 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
    *  each hit with its original index and break ties on it — so equal-key hits
    *  (e.g. color results with no aesthetic fields) keep the service order. */
   function blendOrdered(): Hit[] {
+    if (isBoard) return lastResults;
     return lastResults
       .map((h, i) => ({ h, i, k: blendKey(h) }))
       .sort((a, b) => b.k - a.k || a.i - b.i)
@@ -693,7 +699,8 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
   buildBlendControl();
 
   function render(p: Payload): void {
-    if (p.mode) setMode(p.mode);
+    isBoard = p.mode === "board";
+    if (p.mode && p.mode !== "board") setMode(p.mode);
     if (typeof p.folder === "string") {
       folder = p.folder;
       if (scope && p.folder) scope.value = p.folder;
@@ -701,22 +708,26 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
     if (typeof p.query === "string" && (p.mode ?? "text") === "text") input.value = p.query;
     lastResults = p.results ?? [];
     // A fresh search always starts collapsed to the first 6.
-    expanded = false;
+    expanded = isBoard;
     if (!lastResults.length) {
       grid.replaceChildren();
       expandRow.hidden = true;
       if (blendBox) blendBox.hidden = true;
-      setStatus(`No matches${folder ? " in " + folder : ""}.`);
+      setStatus(isBoard ? "None of this board's files can be found." : `No matches${folder ? " in " + folder : ""}.`);
       return;
     }
     const scopeLbl = folder || "library";
-    setStatus(`${lastResults.length} result${lastResults.length === 1 ? "" : "s"} · ${scopeLbl}`);
+    setStatus(
+      isBoard
+        ? `Board${p.title ? " · " + p.title : ""} · ${lastResults.length} image${lastResults.length === 1 ? "" : "s"}`
+        : `${lastResults.length} result${lastResults.length === 1 ? "" : "s"} · ${scopeLbl}`,
+    );
     // Show the blend control whenever there are results, and render in the
     // user's chosen blend order. Default blend = Relevance 100%, so this is the
     // service's exact embedding-similarity (cosine kNN) order out of the box;
     // any aesthetic weight the user dials in re-ranks this same result set
     // client-side (missing aesthetic fields, e.g. color/reverse hits → 0).
-    if (blendBox) blendBox.hidden = false;
+    if (blendBox) blendBox.hidden = isBoard;
     syncSliders();
     paintBlend();
     renderCards(blendOrdered());
@@ -737,7 +748,7 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
     } else {
       expandRow.hidden = true;
     }
-    for (const hit of shown) {
+    for (const [at, hit] of shown.entries()) {
       const name = hit.path.split("/").pop() ?? hit.path;
       const card = document.createElement("div");
       card.className = "card";
@@ -752,7 +763,7 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
         : Object.assign(document.createElement("div"), { className: "noimg", textContent: "no preview" });
       const scoreb = Object.assign(document.createElement("span"), {
         className: "scoreb",
-        textContent: `${Math.round((hit.prob ?? hit.score) * 100)}`,
+        textContent: isBoard ? `${at + 1}` : `${Math.round((hit.prob ?? hit.score) * 100)}`,
       });
       thumbWrap.append(media, scoreb);
 
@@ -774,6 +785,9 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.append(Object.assign(document.createElement("div"), { className: "name", textContent: name }));
+      if (hit.why) {
+        meta.append(Object.assign(document.createElement("div"), { className: "why", textContent: hit.why }));
+      }
       card.append(meta);
       // One click does BOTH: (a) the existing add-to-prompt action, and
       // (b) opens the full image fullscreen so the user sees the whole thing,
