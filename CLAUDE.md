@@ -77,6 +77,11 @@ See `REQUIREMENTS.md` for scope/decisions.
   dirs + counts from `/api/folders`); free-text so any path prefix works. Same
   scoping on the CLI (`muser search "…" --in <folder>`) and MCP
   (`search_images(query, k, folder=…)`) — both thin clients of `/api/search`.
+- `muser/ancestors.py` — **seed to ancestors** (CEN-74): `POST /api/ancestors` with one seed (`text`, `path`,
+  `image_id` or `image_b64`) → about nine images in the search's own order. It only leaves things out (seed, copies by
+  content or album cover, junk ≥ 70, NSFW, `proj-securestore`, what `context` rejected) and counts why (`left_out`);
+  it adds no ranking on purpose. `status` is `ok | empty | not_yet_indexed`, never a silent empty list. MCP:
+  `find_ancestors` in both servers. Local only; the hosted Worker (CEN-76) is to answer the same shape.
 - `muser/caption.py` — per-image natural-language captions via **OpenAI GPT-4o-mini**
   (chat-completions, stdlib `urllib` only — no `openai` SDK dep). System prompt
   baked for SDXL/Flux LoRA captions (one sentence, concrete subjects, no style

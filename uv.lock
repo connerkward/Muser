@@ -1363,7 +1363,7 @@ requires-dist = [
     { name = "imagehash", specifier = ">=4.3.2" },
     { name = "insightface", marker = "extra == 'faces'", specifier = ">=0.7.3" },
     { name = "lancedb", specifier = ">=0.14" },
-    { name = "mcp", extras = ["cli"], specifier = ">=1.27.2" },
+    { name = "mcp", extras = ["cli"], specifier = ">=1.27.2,<2" },
     { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mac'", specifier = ">=0.31.2" },
     { name = "mlx-lm", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mac'", specifier = ">=0.29.1" },
     { name = "numpy", specifier = ">=1.26" },

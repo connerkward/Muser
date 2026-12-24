@@ -15,6 +15,7 @@ import platform
 import subprocess
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from .paths import MUSER_HOME
 
@@ -24,6 +25,7 @@ from .paths import MUSER_HOME
 from fastapi import File, Form, UploadFile
 from pydantic import BaseModel
 
+from . import ancestors
 from .index import MetaFilter, MuserIndex, uid_for
 from .registry import DEFAULT_MODEL, load_model, model_names
 
@@ -149,6 +151,21 @@ class BoardReq(BaseModel):
     query: str | None = None     # the text searched for
     seed_path: str | None = None  # the image searched from
     actor: str = "agent"
+
+
+class AncestorsReq(BaseModel):
+    # exactly one of the four seeds
+    text: str | None = None
+    path: str | None = None
+    image_id: str | None = None
+    image_b64: str | None = None
+    k: int = ancestors.COUNT
+    folder: str | None = None
+    context: str | None = None   # project or session: leaves out what `exclude` says
+    exclude: str = "rejected"
+    allow_nsfw: bool = False
+    max_junk: int = ancestors.JUNK_MAX
+    min_aesthetic: float | None = None
 
 
 class ModelReq(BaseModel):
@@ -1997,6 +2014,86 @@ def create_app(model: str = DEFAULT_MODEL):
                     "image_id": i, "why": board["why_notes"].get(i)} for i in board["image_ids"] if at[i]]
         return {"board": board, "results": results, "missing": [i for i in board["image_ids"] if not at[i]]}
 
+    # ---- Seed to ancestors (CEN-74, muser/ancestors.py) ----------------------
+    def _board_whys() -> dict[str, list[dict]]:
+        whys: dict[str, list[dict]] = {}
+        for b in reversed(_feedback.list_boards()):
+            for i, text in b["why_notes"].items():
+                whys.setdefault(i, []).append({"text": text, "at": b["created_at"], "board_id": b["board_id"],
+                                               "provenance": "conner" if b["actor"] == "conner" else "agent"})
+        return whys
+
+    def _find_image(image_id: str) -> str | None:
+        """Path of a stored image. Ids are hashes of the bytes, so one no event mentions means reading files."""
+        hints = [e["path"] for e in _feedback.events() if e["image_id"] == image_id and e.get("path")]
+        for p in [*reversed(hints), *state.index.paths(state.model_name)]:
+            try:
+                if _identify(p)["image_id"] == image_id:
+                    return p
+            except OSError:
+                continue
+        return None
+
+    @app.post("/api/ancestors")
+    def find_ancestors(req: AncestorsReq):
+        given = [n for n in ("text", "path", "image_id", "image_b64") if (getattr(req, n) or "").strip()]
+        if len(given) != 1:
+            raise HTTPException(400, "give exactly one seed: text, path, image_id or image_b64")
+        if not 1 <= req.k <= ancestors.MOST:
+            raise HTTPException(400, f"k must be 1 to {ancestors.MOST}")
+        kind = given[0]
+        version = state.index.version(state.model_name)
+        answer = {"status": "ok", "seed": {"kind": kind}, "model": state.model_name, "index_version": version,
+                  "results": [], "left_out": {}}
+        if not state.index.count(state.model_name):
+            return {**answer, "status": "not_yet_indexed"}
+        path, tmp = req.path, None
+        try:
+            if kind == "image_id":
+                path = _find_image(req.image_id.strip())
+                if path is None:
+                    raise HTTPException(404, f"no indexed image has the id {req.image_id}")
+            elif kind == "image_b64":
+                import base64
+                import tempfile
+                try:
+                    raw = base64.b64decode(req.image_b64.split(",", 1)[-1], validate=True)
+                except ValueError:
+                    raise HTTPException(400, "image_b64 is not base64")
+                with tempfile.NamedTemporaryFile(suffix=".img", delete=False) as f:
+                    f.write(raw)
+                path = tmp = f.name
+            seed_id = None
+            if kind == "text":
+                answer["seed"]["text"] = req.text
+                qv = state.warm().embed_queries([req.text.lower()])[0]
+            else:
+                seed_id = _identified([path])[0]["image_id"]
+                answer["seed"].update(image_id=seed_id, path=None if tmp else path)
+                try:
+                    qv = state.warm().embed_images([path])[0]
+                except Exception:
+                    raise HTTPException(400, "the seed is not an image that can be read")
+        finally:
+            if tmp:
+                os.unlink(tmp)
+        nsfw = _refresh_scores_cache()["nsfw"]
+        taken, left = ancestors.gather(
+            lambda n: _in_context(req.context, req.exclude, n, lambda m: _run_search(qv, m, True, "embed", req.folder)),
+            req.k, _identify, seed_id=seed_id, nsfw=nsfw.__contains__, allow_nsfw=req.allow_nsfw,
+            max_junk=req.max_junk, min_aesthetic=req.min_aesthetic)
+        caps, whys = _load_captions(), _board_whys()
+        for r in taken:
+            q = urllib.parse.urlencode({"path": r["path"]})
+            st = os.stat(r["path"])
+            r.update(thumb_url=f"/api/thumb?{q}&size=540&fit=contain", original_url=f"/api/image?{q}",
+                     folder=os.path.dirname(r["path"]), file_date=time.strftime("%Y-%m-%d", time.localtime(st.st_mtime)),
+                     nsfw=r["path"] in nsfw, why=whys.get(r["image_id"], []),
+                     caption={"text": caps[r["path"]], "provenance": "derived"} if caps.get(r["path"]) else None,
+                     copies=[p for p in r.get("dupes") or [] if p != r["path"]])
+        _warm_thumbs([r["path"] for r in taken], size=540, fit="contain")
+        return {**answer, "status": "ok" if taken else "empty", "results": taken, "left_out": dict(left)}
+
     @app.get("/api/search")
     def search(q: str, k: int = 24, dedup: bool = True, method: str = "embed", folder: str | None = None,
                neg: str | None = None, neg_strength: float = 0.5, demo: int = 0,
@@ -2912,7 +3009,9 @@ def create_app(model: str = DEFAULT_MODEL):
                 sq = img.copy(); sq.thumbnail((size, size), Image.LANCZOS)
             else:
                 sq = _smart_crop_square(img, size)
-            tmp = cached.with_suffix(".jpg.tmp")
+            # one temp file per thread: the pre-warmer and a request often build the same thumb at once, and
+            # with a shared name the first to finish renamed it away from the other (a random "thumb failed")
+            tmp = cached.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
             sq.save(tmp, "JPEG", quality=82, optimize=False)
             tmp.replace(cached)  # atomic swap so partial writes never serve
             return cached

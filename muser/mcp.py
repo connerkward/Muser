@@ -12,6 +12,8 @@ Tools
   scoped to images under ``folder``. Returns a text ranking (path, name, score)
   plus one base64 JPEG thumbnail per hit as image content, so any host that
   renders ImageContent (Claude Desktop, etc.) shows a gallery.
+- ``find_ancestors(text | image_path | image_base64 | image_id)`` — a seed in, about nine of one's own
+  images out, without copies or junk, each with its id, folder, date and notes (``muser/ancestors.py``).
 - ``record_feedback(context, kind, paths)`` / ``save_board(context, images)`` /
   ``open_board(board_id)`` / ``list_boards(context=None)`` — what was seen, used or rejected in a
   project, and its saved selections (``muser/feedback.py``). A search given the same ``context``
@@ -46,6 +48,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -185,6 +188,53 @@ def _thumbs(results: list[dict]) -> list:
             # Skip thumbnails that fail to render; text result still stands.
             continue
     return content
+
+
+@mcp.tool()
+def find_ancestors(text: str | None = None, image_path: str | None = None, image_base64: str | None = None,
+                   image_id: str | None = None, k: int = 9, folder: str | None = None, context: str | None = None,
+                   exclude: str = "rejected", min_aesthetic: float | None = None) -> list:
+    """Find what in the user's own library a new image or idea descends from, ready for a board.
+
+    Give exactly one seed. Returns about nine images, nearest first, without copies, junk or
+    NSFW, each with its stable id, file, folder, date and any note on why it was picked before,
+    plus a thumbnail. One call is enough: do not vary the query. Save the choice with save_board.
+
+    Args:
+        text: A phrase.
+        image_path: An image file on this machine.
+        image_base64: The bytes of a new image, e.g. a fresh Pinterest save.
+        image_id: An image from an earlier answer or board ("img_...").
+        k: How many (default 9).
+        folder: Only images under this directory.
+        context: Project or session name: leaves out images rejected in it and remembers these as seen.
+        exclude: With a context: "rejected" (default), "seen" or "none".
+        min_aesthetic: Leave out images scored below this (aesthetic_v2).
+    """
+    ensure_service()
+    body = {"text": text, "path": image_path, "image_b64": image_base64, "image_id": image_id, "k": k,
+            "folder": folder, "context": context, "exclude": exclude, "min_aesthetic": min_aesthetic}
+    try:
+        a = _post_json("/api/ancestors", body)
+    except urllib.error.HTTPError as e:
+        return [f"Muser refused: {e.read().decode(errors='replace')}"]
+    left = ", ".join(f"{n} {why}" for why, n in a["left_out"].items())
+    if a["status"] == "not_yet_indexed":
+        return ["Nothing is indexed yet for the current model. Run index_folder first."]
+    if a["status"] == "empty":
+        return ["Searched, but nothing is left to show" + (f" (left out: {left})." if left else ".")]
+    lines = [f'{len(a["results"])} ancestors' + (f" (left out: {left})" if left else "")]
+    for i, r in enumerate(a["results"], 1):
+        lines.append(f'{i}. {r["image_id"]} · {r["score"]:.3f} · {r["file_date"]} · {r["path"]}')
+        lines += [f'   why ({w["provenance"]}, {w["at"][:10]}): {w["text"]}' for w in r["why"]]
+        if r["caption"]:
+            lines.append(f'   caption (derived): {r["caption"]["text"]}')
+    if context:
+        try:
+            _post_json("/api/feedback", {"context": context, "kind": "seen", "paths": [r["path"] for r in a["results"]]})
+        except Exception:
+            pass  # never lose a search over its bookkeeping
+    return ["\n".join(lines)] + _thumbs(a["results"])
 
 
 @mcp.tool()

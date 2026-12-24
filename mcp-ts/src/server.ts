@@ -21,6 +21,7 @@ import {
   contactSheet,
   ensureService,
   folders,
+  findAncestors,
   fullDataUri,
   getStatus,
   indexFolder,
@@ -430,6 +431,61 @@ export function createServer(): McpServer {
         refinements,
         leftOut(context, exclude),
       );
+    },
+  );
+
+  // ---- Seed to ancestors (muser/ancestors.py) -------------------------------
+  registerAppTool(
+    server,
+    "find_ancestors",
+    {
+      title: "Find ancestors",
+      description:
+        "Find what in the user's own library a new image or idea descends from, ready for a board. Give exactly one " +
+        "seed: text, image_path, image_base64 (e.g. a fresh Pinterest save) or image_id. Returns about nine images, " +
+        "nearest first, without copies, junk or NSFW, each with its stable id, file, date and any note on why it was " +
+        "picked before. One call is enough: do not vary the query. Save the choice with save_board.",
+      inputSchema: {
+        text: z.string().optional().describe("A phrase"),
+        image_path: z.string().optional().describe("An image file on the machine Muser runs on"),
+        image_base64: z.string().optional().describe("The bytes of a new image, base64"),
+        image_id: z.string().optional().describe("An image from an earlier answer or board (img_...)"),
+        k: z.number().int().min(1).max(60).optional().describe("How many (default 9)"),
+        folder: z.string().optional().describe("Only images under this directory"),
+        min_aesthetic: z.number().optional().describe("Leave out images scored below this (aesthetic_v2)"),
+        ...CONTEXT_INPUT,
+      },
+      _meta: { ui: { resourceUri: RESOURCE_URI } },
+    },
+    async ({ text, image_path, image_base64, image_id, ...rest }) => {
+      await ensureService();
+      const a = await findAncestors({ text, path: image_path, image_b64: image_base64, image_id, ...rest });
+      const left = Object.entries(a.left_out).map(([why, n]) => `${n} ${why}`).join(", ");
+      if (a.status !== "ok") {
+        const why =
+          a.status === "not_yet_indexed"
+            ? "Nothing is indexed yet for the current model. Run index_folder first."
+            : `Searched, but nothing is left to show${left ? ` (left out: ${left})` : ""}.`;
+        return { content: [{ type: "text", text: why }] };
+      }
+      await markSeen(rest.context, a.results);
+      const lines = [`${a.results.length} ancestors${left ? ` (left out: ${left})` : ""}`];
+      a.results.forEach((r, i) => {
+        lines.push(`${i + 1}. ${r.image_id} · ${r.score.toFixed(3)} · ${r.file_date} · ${r.path}`);
+        for (const w of r.why) lines.push(`   why (${w.provenance}, ${w.at.slice(0, 10)}): ${w.text}`);
+        if (r.caption) lines.push(`   caption (derived): ${r.caption.text}`);
+      });
+      const content: Array<{ type: "text"; text: string } | ImageBlock> = [{ type: "text", text: lines.join("\n") }];
+      const sheet = await contactSheet(a.results.map((r) => r.path), { cols: 3, cell: 384, max: LLM_SHEET_MAX });
+      if (sheet) content.push({ type: "image", data: sheet.base64, mimeType: "image/jpeg" });
+      const seed = text ?? image_id ?? image_path?.split(/[\\/]/).pop() ?? "new image";
+      return {
+        structuredContent: {
+          mode: "board", folder: rest.folder ?? "", query: text ?? "", title: `Ancestors of ${seed}`,
+          results: await attachThumbs(a.results),
+        },
+        content,
+      };
     },
   );
 

@@ -150,6 +150,32 @@ async function sendJson<T>(path: string, body?: unknown): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** An answer of POST /api/ancestors: a seed in, about nine of the user's own images out (muser/ancestors.py). */
+export interface Ancestor extends SearchHit {
+  image_id: string;
+  folder: string;
+  file_date: string;
+  why: { text: string; at: string; provenance: string; board_id: string }[];
+  caption: { text: string; provenance: string } | null;
+}
+export interface Ancestors {
+  status: "ok" | "empty" | "not_yet_indexed";
+  results: Ancestor[];
+  /** Reason → number of images left out for it. */
+  left_out: Record<string, number>;
+}
+export const findAncestors = (seed: {
+  text?: string;
+  path?: string;
+  image_b64?: string;
+  image_id?: string;
+  k?: number;
+  folder?: string;
+  context?: string;
+  exclude?: Exclude;
+  min_aesthetic?: number;
+}) => sendJson<Ancestors>("/api/ancestors", seed);
+
 /** POST /api/feedback: remember that images were seen, used or rejected in a project. */
 export const recordFeedback = (context: string, kind: FeedbackKind, paths: string[], note?: string) =>
   sendJson<{ recorded: number; image_ids: string[] }>("/api/feedback", { context, kind, paths, note });

@@ -156,6 +156,7 @@ and lets you **expand** it into the side panel:
 | `index_info`    | Report index stats.                                            |
 | `search_images` | Search by description and open the gallery UI (an _MCP App_).  |
 | `record_feedback` | Mark images used or rejected in a project; searches given the same `context` leave rejected ones out. |
+| `find_ancestors` | One seed (a phrase, a new image, or one already in the library) in, about nine of your own images out, nearest first, without copies, junk or NSFW, each with its id, file, date and earlier notes. |
 | `save_board` / `open_board` / `list_boards` | Save a selection with notes on why; it reopens exactly as saved. |
 
 The MCP server is a thin HTTP client of `muser serve` and auto-spawns it if it's not
