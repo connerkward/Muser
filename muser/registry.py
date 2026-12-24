@@ -16,6 +16,7 @@ from typing import Callable
 
 from .embedders import (
     Embedder,
+    EmbeddingGemmaEmbedder,
     JinaCLIPv2Embedder,
     JinaV4Embedder,
     JinaV4MLXEmbedder,
@@ -52,6 +53,8 @@ _REGISTRY: dict[str, tuple[str, Callable[[], Embedder]]] = {
     "pe-core-l14": ("frontier", lambda: PerceptionEncoderEmbedder("pe-core-l14", "PE-Core-L14-336")),
     "pe-core-g14": ("frontier", lambda: PerceptionEncoderEmbedder("pe-core-g14", "PE-Core-G14-448")),
     # --- 2026 frontier ---
+    # EmbeddingGemma 2: beat siglip2-b on a COCO subset (docs/experiments, CEN-72).
+    "embeddinggemma-2": ("frontier", lambda: EmbeddingGemmaEmbedder()),
     # jina-v4 (transformers): best quality (0.967 Flickr) but leaks MPS memory and
     # hard-crashes on real images — CUDA server only.
     "jina-v4": ("frontier", lambda: JinaV4Embedder()),

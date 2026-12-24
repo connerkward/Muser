@@ -83,6 +83,11 @@ def _l2(x: np.ndarray) -> np.ndarray:
     return x / np.clip(n, 1e-12, None)
 
 
+def _pooled(out):
+    """get_*_features returns a tensor in transformers 4, an output object in 5."""
+    return getattr(out, "pooler_output", out)
+
+
 def _siglip_calib_params(model):
     """Locate (exp(logit_scale), logit_bias) on a SigLIP model, else None.
 
@@ -295,7 +300,7 @@ class SigLIP2Embedder:
                 imgs = [_load_rgb(p) for p in paths[i : i + batch_size]]
                 inp = self._proc(images=imgs, return_tensors="pt").to(_device())
                 feats = self._model.get_image_features(**inp)
-                out.append(feats.float().cpu().numpy())
+                out.append(_pooled(feats).float().cpu().numpy())
         v = np.concatenate(out, axis=0).astype(np.float32)
         self.dim = v.shape[-1]
         return _l2(v)
@@ -316,10 +321,45 @@ class SigLIP2Embedder:
                     truncation=True,
                 ).to(_device())
                 feats = self._model.get_text_features(**inp)
-                out.append(feats.float().cpu().numpy())
+                out.append(_pooled(feats).float().cpu().numpy())
         v = np.concatenate(out, axis=0).astype(np.float32)
         self.dim = v.shape[-1]
         return _l2(v)
+
+
+# ---------------------------------------------------------------------------
+# EmbeddingGemma 2 — text, image, video and audio in one 768-d space. Muser
+# indexes images only, so the audio tower is not loaded. Needs transformers>=5.
+# ---------------------------------------------------------------------------
+@dataclass
+class EmbeddingGemmaEmbedder:
+    name: str = "embeddinggemma-2"
+    model_id: str = "google/embeddinggemma-2"
+    dim: int = 768
+    _model: object = field(default=None, repr=False)
+
+    def _load(self):
+        if self._model is None:
+            from sentence_transformers import SentenceTransformer
+
+            # the model card: never float16
+            self._model = SentenceTransformer(self.model_id, device=_device(),
+                                              config_kwargs={"audio_config": None},
+                                              model_kwargs={"torch_dtype": "float32"})
+        return self._model
+
+    def embed_images(self, paths: Sequence[str], batch_size: int = 16) -> np.ndarray:
+        model = self._load()
+        out = []
+        for i in range(0, len(paths), batch_size):
+            batch = [{"image": _load_rgb(p)} for p in paths[i : i + batch_size]]
+            out.append(model.encode(batch, batch_size=len(batch), convert_to_numpy=True, show_progress_bar=False))
+        return _l2(np.concatenate(out).astype(np.float32))
+
+    def embed_queries(self, queries: Sequence[str], batch_size: int = 64) -> np.ndarray:
+        vecs = self._load().encode(list(queries), prompt_name="SearchQuery", batch_size=batch_size,
+                                   convert_to_numpy=True, show_progress_bar=False)
+        return _l2(np.asarray(vecs, dtype=np.float32))
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +429,10 @@ class JinaCLIPv2Embedder:
     def _load(self):
         if self._model is None:
             import torch
+            import transformers
+
+            if int(transformers.__version__.split(".")[0]) >= 5:
+                raise RuntimeError("jina-clip-v2: Jina's model code does not run on transformers 5, which Muser now uses; pick another model")
             from transformers import AutoModel
 
             dev = _device()

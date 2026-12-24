@@ -428,7 +428,7 @@ def _pickscore(paths: list[str], on_progress, batch_size: int = 16) -> np.ndarra
     import torch
     from transformers import AutoModel, AutoProcessor
 
-    from .embedders import _device, _load_rgb
+    from .embedders import _device, _load_rgb, _pooled
 
     cache = _read_cache(PICKSCORE_CACHE)
     out = np.zeros(len(paths), dtype=np.float32)
@@ -455,7 +455,7 @@ def _pickscore(paths: list[str], on_progress, batch_size: int = 16) -> np.ndarra
     with torch.no_grad():
         text_inputs = processor(text=[PICKSCORE_PROMPT], padding=True, truncation=True,
                                 max_length=77, return_tensors="pt").to(dev)
-        text_emb = model.get_text_features(**text_inputs)
+        text_emb = _pooled(model.get_text_features(**text_inputs))
         text_emb = text_emb / text_emb.norm(dim=-1, keepdim=True)
         logit_scale = float(model.logit_scale.exp())
 
@@ -467,7 +467,7 @@ def _pickscore(paths: list[str], on_progress, batch_size: int = 16) -> np.ndarra
             imgs = [_load_rgb(p) for p in chunk]
             with torch.no_grad():
                 img_inputs = processor(images=imgs, return_tensors="pt").to(dev)
-                img_emb = model.get_image_features(**img_inputs)
+                img_emb = _pooled(model.get_image_features(**img_inputs))
                 img_emb = img_emb / img_emb.norm(dim=-1, keepdim=True)
                 scores = (logit_scale * (img_emb @ text_emb.T)).squeeze(-1).float().cpu().numpy()
             for j, p in enumerate(chunk):
@@ -523,7 +523,8 @@ def _aesthetic_v25(paths: list[str], on_progress, batch_size: int = 24) -> np.nd
     5-layer MLP head, take the scalar logit. Cached by path+mtime+size.
     """
     import torch
-    from transformers import SiglipImageProcessor, SiglipVisionModel
+    # Pil: the resizer that made the scores already stored; transformers 5 has another one under the old name
+    from transformers import SiglipImageProcessorPil, SiglipVisionModel
 
     from .embedders import _device, _load_rgb
 
@@ -545,7 +546,7 @@ def _aesthetic_v25(paths: list[str], on_progress, batch_size: int = 24) -> np.nd
     on_progress(f"aesthetic_v25: loading SigLIP-SO400M-384 backbone (~3.5 GB, one-time)…")
     dev = _device()
     backbone = SiglipVisionModel.from_pretrained(AES_V25_BACKBONE).eval().to(dev)
-    processor = SiglipImageProcessor.from_pretrained(AES_V25_BACKBONE)
+    processor = SiglipImageProcessorPil.from_pretrained(AES_V25_BACKBONE)
     on_progress("aesthetic_v25: downloading V2.5 MLP head (~2.5 MB)…")
     head_sd = torch.hub.load_state_dict_from_url(AES_V25_HEAD_URL, map_location="cpu")
     # Upstream checkpoint nests under "scoring_head."; strip so it loads into a

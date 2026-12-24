@@ -323,6 +323,8 @@ pass over the 17.9k uniques, so reserved for selective lookups, not wired in.
   `uv pip install -e .` so the `muser` script and `eval/` imports resolve.
 - **Don't reinvent**: metrics = ranx; models = transformers/sentence-transformers;
   index = LanceDB; benchmarks = HF datasets; web = Gradio.
+- **transformers 5** (since 2026-12-24, for the optional `embeddinggemma-2`): existing vectors and scores stay valid, checked with real weights
+  (`docs/experiments/2026-12-24-transformers5-same-results.md`). Use the `...Pil` image processors where stored scores exist; `jina-clip-v2` no longer runs.
 - **Adding a model**: one line in `registry.py`. Baselines are a quality *floor*;
   the shipped default must be a 2026 frontier model.
 - Big/corrupt images: `_load_rgb` disables PIL's bomb guard (trusted local files)
