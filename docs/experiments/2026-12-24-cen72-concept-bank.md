@@ -32,7 +32,27 @@ with plain descriptive captions. Averaging keeps which things are present and dr
   queries only: differences of about 0.1 there are within noise. 200 of 218 picks were in the bank.
 - The "needs the encoder" rows are diagnostics, not ceilings: matching the text vector is not the same
   as finding the image, and the agent picks beat the closest mix on recall@1 and @5.
-- Alternatives (a) EmbeddingGemma-2, (b) hosted SigLIP2 text, (c) Modal were not evaluated.
+- Alternatives (b) hosted SigLIP2 text and (c) Modal were not evaluated.
 
-**Recommendation:** do not make the concept bank the main offline text path. Evaluate (b) or (c), which
-keep the same text encoder; image→image and cached query vectors are unaffected.
+## Alternative (a): EmbeddingGemma 2
+
+`python -m eval.encoder_compare google/embeddinggemma-2`: same 2,000 images and 1,000 queries, image and
+text both encoded by the new model (float32, CPU, transformers 5.27, sentence-transformers 6.3).
+
+| encoder | dims | recall@1 | recall@5 | recall@10 |
+|---|---|---|---|---|
+| siglip2-b (current) | 768 | 0.582 | 0.835 | 0.896 |
+| embeddinggemma-2 | 768 | 0.664 | 0.883 | 0.944 |
+| embeddinggemma-2 | 512 | 0.662 | 0.886 | 0.940 |
+| embeddinggemma-2 | 256 | 0.641 | 0.872 | 0.930 |
+
+- Better than the current encoder on this set at every size, including 256 dims (a third of the storage).
+- Workers AI lists it as `@cf/google/embeddinggemma-2`, $0.0017 per million input tokens
+  ([changelog](https://developers.cloudflare.com/changelog/post/2026-11-12-embeddinggemma-2-workers-ai/)),
+  so hosted text queries need no own encoder service. Not called from here.
+- Cost of switching: re-embed the whole library; Muser pins transformers<5 and this needs 5. Image
+  encoding was slow on this 4-core CPU (hours for 2,000 images); speed on Apple Silicon not measured.
+- Not checked: that Workers AI vectors match the locally computed ones; abstract or mood queries.
+
+**Recommendation:** do not make the concept bank the main offline text path. Trial EmbeddingGemma 2 on
+Conner's own library with real queries before switching. To keep `siglip2-b` instead, evaluate (b) or (c).
