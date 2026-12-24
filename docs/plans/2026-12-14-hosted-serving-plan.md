@@ -9,7 +9,7 @@ Architecture (CEN-78, supersedes parity): lappy-heavy MUSER is sole producer and
 3. CEN-72 encoder benchmark (concept-bank synthesis vs true text encoder, EmbeddingGemma-2, hosted SigLIP2 text, Modal). Needs real queries; local only until a hosted option is chosen. Gates the offline text path.
 4. CEN-76 Worker + Vectorize + D1 + auth + Drive streaming (first Cloudflare work; needs Conner's account/token).
 5. CEN-74 retrieval endpoint and MCP `search_media` (seed image / image id / text -> ~9 ancestors). Local half done 2026-12-24: `POST /api/ancestors` (`muser/ancestors.py`), MCP `find_ancestors`; the Worker still to do.
-6. CEN-75 ingest watcher + capture-why + health/status endpoint.
+6. CEN-75 ingest watcher + capture-why + health/status endpoint. Local half done 2026-12-24: `muser watch`, `POST /api/capture`, `GET /api/ingest` (`muser/ingest.py`); publishing to the Worker still to do.
 7. CEN-77 feedback + boards write-back (queues down to producer per CEN-78). Local half done: `muser/feedback.py`, HTTP and MCP; the Worker side waits for CEN-76.
 
 ## Shared contracts (single definition; items must not redefine)

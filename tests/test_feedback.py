@@ -86,6 +86,7 @@ def client(tmp_path, monkeypatch):
     idx = real(home / "db")
     monkeypatch.setattr(service, "MuserIndex", lambda *a: idx)
     monkeypatch.setattr(service, "load_model", lambda name: _Shade())
+    monkeypatch.setattr(service, "MUSER_HOME", home)
     monkeypatch.setattr(feedback.Feedback.__init__, "__defaults__", (home,))
     c = TestClient(service.create_app())
     c.idx = idx

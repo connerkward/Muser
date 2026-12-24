@@ -7,6 +7,7 @@ thin HTTP clients of this. Local-only by default (binds 127.0.0.1).
 
 from __future__ import annotations
 
+import base64
 import contextvars
 import io
 import json
@@ -16,6 +17,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
 from .paths import MUSER_HOME
 
@@ -26,7 +28,8 @@ from fastapi import File, Form, UploadFile
 from pydantic import BaseModel
 
 from . import ancestors
-from .index import MetaFilter, MuserIndex, uid_for
+from .index import IMAGE_EXTS, MetaFilter, MuserIndex, uid_for
+from .ingest import Ingest
 from .registry import DEFAULT_MODEL, load_model, model_names
 
 WEB = Path(__file__).resolve().parent / "web" / "app.html"
@@ -153,6 +156,18 @@ class BoardReq(BaseModel):
     actor: str = "agent"
 
 
+class WatchReq(BaseModel):
+    folder: str
+
+
+class CaptureReq(BaseModel):
+    # an image already on this machine, or the bytes of one (saved into the first watched folder)
+    path: str | None = None
+    image_b64: str | None = None
+    why: str | None = None
+    actor: str = "agent"    # who said the why: "conner" only for his own words
+
+
 class AncestorsReq(BaseModel):
     # exactly one of the four seeds
     text: str | None = None
@@ -256,6 +271,8 @@ class State:
         # total} | {kind:"indexing_error", error} | None.
         self._ready = threading.Event()
         self._lock = threading.Lock()
+        # Held while rows are added, so a manual index and the watcher never add the same file twice.
+        self.index_lock = threading.Lock()
         self.task: dict | None = None
         # C2PA library-scan progress for the "AI" tab. Separate from `task` so the
         # long scan doesn't trip the model/index busy overlay. Polled by /api/ai.
@@ -522,6 +539,7 @@ def create_app(model: str = DEFAULT_MODEL):
         # in /api/status, and render its overlay while weights load.
         print(f"  loading model {state.model_name} (background) ...", flush=True)
         state.start_warm()
+        threading.Thread(target=_ingest.run, daemon=True, name="muser-watch").start()
 
     @app.get("/", response_class=HTMLResponse)
     def home():
@@ -627,6 +645,8 @@ def create_app(model: str = DEFAULT_MODEL):
             "ready": state._ready.is_set(),
             "task": state.task,
             "metadata": state.index.metadata_coverage(state.model_name),
+            # Is everything new in the watched folders searchable yet? See muser/ingest.py.
+            "ingest": _ingest.health(),
             "c2pa": _c2pa.available(),
             "aidet": _aidet_mod.available(),
             # True only on the hidden personal instance (MUSER_HOME=~/.muser-personal).
@@ -1232,10 +1252,11 @@ def create_app(model: str = DEFAULT_MODEL):
         def _bg():
             ok = False
             try:
-                res = state.index.index_folder(
-                    folder, state.model_name, state.embedder,
-                    recursive=req.recursive, on_progress=on_progress,
-                )
+                with state.index_lock:
+                    res = state.index.index_folder(
+                        folder, state.model_name, state.embedder,
+                        recursive=req.recursive, on_progress=on_progress,
+                    )
                 state.task = {
                     "kind": "indexing_done", "folder": folder,
                     "added": res.added, "updated": res.updated,
@@ -2014,9 +2035,87 @@ def create_app(model: str = DEFAULT_MODEL):
                     "image_id": i, "why": board["why_notes"].get(i)} for i in board["image_ids"] if at[i]]
         return {"board": board, "results": results, "missing": [i for i in board["image_ids"] if not at[i]]}
 
+    # ---- New saves by themselves, with their why (CEN-75, muser/ingest.py) ----
+    def _ingest_add(paths: list[str]) -> None:
+        embedder = state.warm()
+        with state.index_lock:
+            have = state.index.sizes(state.model_name)
+            state.index.add_images(state.model_name, embedder, [p for p in paths if p not in have])
+        # The extras (credentials, colour, AI likelihood) follow in the background. Not faces: that groups every
+        # face in the library again, too much for one save; the next manual index does it.
+        def _extras():
+            for folder in {os.path.dirname(p) for p in paths}:
+                for scan in (_scan_c2pa, _scan_color, _scan_aidet):
+                    try:
+                        scan(folder)
+                    except Exception as e:
+                        print(f"  {scan.__name__} {folder}: {e}", flush=True)
+        threading.Thread(target=_extras, daemon=True, name="muser-extras").start()
+
+    _ingest = Ingest(IMAGE_EXTS, lambda: state.index.sizes(state.model_name), _ingest_add, MUSER_HOME)
+
+    @app.get("/api/ingest")
+    def ingest_health():
+        return _ingest.health()
+
+    @app.post("/api/ingest/watch")
+    def ingest_watch(req: WatchReq):
+        try:
+            return _ingest.watch(req.folder)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/ingest/unwatch")
+    def ingest_unwatch(req: WatchReq):
+        try:
+            return _ingest.unwatch(req.folder)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/capture")
+    def capture(req: CaptureReq):
+        if bool(req.path) == bool(req.image_b64):
+            raise HTTPException(400, "give exactly one of path or image_b64")
+        if req.path:
+            path = os.path.abspath(os.path.expanduser(req.path))
+            if ancestors.private(path):
+                raise HTTPException(400, f"{ancestors.PRIVATE} is never indexed")
+            if not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in IMAGE_EXTS:
+                raise HTTPException(404, f"no image at {path}")
+        else:
+            folders = [f for f in _ingest.folders() if os.path.isdir(f)]
+            if not folders:
+                raise HTTPException(409, "no folder is watched, so there is nowhere to save it: muser watch <folder>")
+            from PIL import Image
+
+            from .imagerecord import image_id
+            try:
+                data = base64.b64decode(req.image_b64.split(",", 1)[-1], validate=True)
+                with Image.open(io.BytesIO(data)) as im:
+                    ext = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}[im.format]
+                    im.verify()
+            except Exception:
+                raise HTTPException(400, "image_b64 is not a JPEG, PNG, WebP or GIF image")
+            path = os.path.join(folders[0], f"{time.strftime('%Y-%m-%d')}-{image_id(data)[4:16]}{ext}")
+            if not os.path.exists(path):
+                tmp = os.path.join(folders[0], f".{uuid.uuid4().hex}.tmp")
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, path)
+        found = _identify(path)
+        if req.why:
+            _ingest.whys.add(found, req.why, "conner" if req.actor == "conner" else "agent")
+        have = state.index.sizes(state.model_name)
+        if path not in have and not Ingest._is_copy(path, [p for p, n in have.items() if n == found["size"]]):
+            _ingest_add([path])
+            if path not in state.index.sizes(state.model_name):
+                raise HTTPException(422, f"saved, but it could not be indexed: {path}")
+        return {"image_id": found["image_id"], "path": path, "why": _ingest.whys.all().get(found["image_id"], [])}
+
     # ---- Seed to ancestors (CEN-74, muser/ancestors.py) ----------------------
     def _board_whys() -> dict[str, list[dict]]:
-        whys: dict[str, list[dict]] = {}
+        whys = {i: [{"text": w["text"], "at": w["at"], "board_id": None, "provenance": w["provenance"]} for w in ws]
+                for i, ws in _ingest.whys.all().items()}
         for b in reversed(_feedback.list_boards()):
             for i, text in b["why_notes"].items():
                 whys.setdefault(i, []).append({"text": text, "at": b["created_at"], "board_id": b["board_id"],

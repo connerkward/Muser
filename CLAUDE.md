@@ -82,6 +82,13 @@ See `REQUIREMENTS.md` for scope/decisions.
   content or album cover, junk ≥ 70, NSFW, `proj-securestore`, what `context` rejected) and counts why (`left_out`);
   it adds no ranking on purpose. `status` is `ok | empty | not_yet_indexed`, never a silent empty list. MCP:
   `find_ancestors` in both servers. Local only; the hosted Worker (CEN-76) is to answer the same shape.
+- `muser/ingest.py` — **new saves by themselves + capture-why** (CEN-75; stdlib). `muser watch <folder>` →
+  `~/.muser/watch.json`; one daemon thread polls (`look()`, 45k files ≈ 0.2 s), waits until size+mtime hold still for one
+  look, skips byte copies, hidden/`sync-conflict` files and `proj-securestore`, and only ever adds rows. Files present
+  before watching = *backlog*, never taken in unasked. Why: `cat.txt` beside `cat.jpg` (≤ 500 chars) or
+  `POST /api/capture`; append-only `~/.muser/whys.jsonl` per `image_id`, shown by `/api/ancestors`. `GET /api/ingest`
+  (also in `/api/status`) says `off|starting|behind|up_to_date|error`; MCP empty answers quote it. Hold
+  `state.index_lock` around anything that adds rows. Faces are not run per save (they re-group the whole library).
 - `muser/caption.py` — per-image natural-language captions via **OpenAI GPT-4o-mini**
   (chat-completions, stdlib `urllib` only — no `openai` SDK dep). System prompt
   baked for SDXL/Flux LoRA captions (one sentence, concrete subjects, no style

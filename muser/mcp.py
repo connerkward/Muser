@@ -14,6 +14,8 @@ Tools
   renders ImageContent (Claude Desktop, etc.) shows a gallery.
 - ``find_ancestors(text | image_path | image_base64 | image_id)`` — a seed in, about nine of one's own
   images out, without copies or junk, each with its id, folder, date and notes (``muser/ancestors.py``).
+- ``save_image(image_path | image_base64, why)`` — keep an image and one line on why, searchable at once
+  (``muser/ingest.py``).
 - ``record_feedback(context, kind, paths)`` / ``save_board(context, images)`` /
   ``open_board(board_id)`` / ``list_boards(context=None)`` — what was seen, used or rejected in a
   project, and its saved selections (``muser/feedback.py``). A search given the same ``context``
@@ -159,7 +161,7 @@ def search_images(query: str, k: int = 24, folder: str | None = None,
         if context and exclude != "none":
             return [f'No matches left for "{query}"{where} after leaving out what was {exclude} in "{context}". '
                     'Try other words, or exclude="none".']
-        return [f'No matches for "{query}"{where}. Is the library indexed for the current model?']
+        return [f'No matches for "{query}"{where}. Is the library indexed for the current model?' + _not_yet()]
 
     scope = f" in {folder}" if folder else ""
     lines = [f'Top {len(results)} matches for "{query}"{scope} (model: {data.get("model")}):']
@@ -222,7 +224,7 @@ def find_ancestors(text: str | None = None, image_path: str | None = None, image
     if a["status"] == "not_yet_indexed":
         return ["Nothing is indexed yet for the current model. Run index_folder first."]
     if a["status"] == "empty":
-        return ["Searched, but nothing is left to show" + (f" (left out: {left})." if left else ".")]
+        return ["Searched, but nothing is left to show" + (f" (left out: {left})." if left else ".") + _not_yet()]
     lines = [f'{len(a["results"])} ancestors' + (f" (left out: {left})" if left else "")]
     for i, r in enumerate(a["results"], 1):
         lines.append(f'{i}. {r["image_id"]} · {r["score"]:.3f} · {r["file_date"]} · {r["path"]}')
@@ -235,6 +237,38 @@ def find_ancestors(text: str | None = None, image_path: str | None = None, image
         except Exception:
             pass  # never lose a search over its bookkeeping
     return ["\n".join(lines)] + _thumbs(a["results"])
+
+
+def _not_yet() -> str:
+    """What an empty answer may be missing: new files that are not searchable yet, or trouble with the folder."""
+    try:
+        i = _get_json("/api/ingest")
+    except Exception:
+        return ""
+    if i["state"] == "behind":
+        return f' {i["waiting"]} new files are not indexed yet: try again in a minute.'
+    if i["state"] == "error":
+        return f' New files are not coming in: {i["error"] or "missing folder " + ", ".join(i["missing_folders"])}.'
+    return ""
+
+
+@mcp.tool()
+def save_image(image_path: str | None = None, image_base64: str | None = None, why: str | None = None,
+               why_by: str = "agent") -> str:
+    """Keep an image in the library, with one line on why. It can be found at once.
+
+    Args:
+        image_path: An image already on this machine; it stays where it is.
+        image_base64: The bytes of an image; it is saved into the watched folder.
+        why: One line on what it is kept for.
+        why_by: "conner" when these are Conner's own words, else "agent".
+    """
+    ensure_service()
+    try:
+        r = _post_json("/api/capture", {"path": image_path, "image_b64": image_base64, "why": why, "actor": why_by})
+    except urllib.error.HTTPError as e:
+        return f"Muser refused: {e.read().decode(errors='replace')}"
+    return f'Saved {r["image_id"]} · {r["path"]}' + "".join(f'\n  why ({w["provenance"]}): {w["text"]}' for w in r["why"])
 
 
 @mcp.tool()
@@ -324,9 +358,13 @@ def index_info() -> str:
     ensure_service()
     s = _get_json("/api/status")
     models = ", ".join(s.get("models", []))
+    i = s.get("ingest") or {}
+    watch = ", ".join(f["folder"] for f in i.get("folders", [])) or "no folder (muser watch <folder>)"
     return (
         f'Model: {s.get("model")}\n'
         f'Indexed images (this model): {s.get("indexed")}\n'
+        f'New files: {i.get("state")}, {i.get("waiting", 0)} waiting, {len(i.get("failed", []))} unreadable, '
+        f'last look {i.get("last_look")}; watching {watch}{_not_yet()}\n'
         f'DB: {s.get("db")}\n'
         f'Available models: {models}'
     )

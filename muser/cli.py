@@ -133,6 +133,25 @@ def index(
     con.print(f"\n  Color: LAB palette built for {len(folder_paths)} image(s)")
 
 
+@app.command()
+def watch(
+    folder: str = typer.Argument(None, help="Folder to watch; leave out to see how things stand"),
+    stop: bool = typer.Option(False, "--stop", help="Stop watching this folder"),
+):
+    """Take in every new image that appears in a folder, by itself, while the service runs."""
+    _ensure_service()
+    if folder:
+        _post(f"/api/ingest/{'unwatch' if stop else 'watch'}", {"folder": str(Path(folder).expanduser().resolve())})
+    h = _get("/api/ingest")
+    con.print(f"{h['state']} · {h['waiting']} waiting · last look {h['last_look']} · last added {h['last_added']}")
+    for f in h["folders"]:
+        con.print(f"  {f['folder']} [dim]since {f['since']}; {f['backlog']} not indexed from before "
+                  f"(muser index adds them)[/]")
+    for bad in [h["error"], *h["missing_folders"], *h["failed"]]:
+        if bad:
+            con.print(f"  [red]trouble:[/] {bad}")
+
+
 @app.command("reindex-metadata")
 def reindex_metadata(
     model: str = typer.Option(DEFAULT_MODEL, help="Model whose index to backfill"),

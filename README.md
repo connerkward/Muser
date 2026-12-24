@@ -155,9 +155,15 @@ and lets you **expand** it into the side panel:
 | `index_folder`  | Index / re-index a folder of images.                           |
 | `index_info`    | Report index stats.                                            |
 | `search_images` | Search by description and open the gallery UI (an _MCP App_).  |
+| `save_image` | Keep an image with one line on why; it can be found at once. |
 | `record_feedback` | Mark images used or rejected in a project; searches given the same `context` leave rejected ones out. |
 | `find_ancestors` | One seed (a phrase, a new image, or one already in the library) in, about nine of your own images out, nearest first, without copies, junk or NSFW, each with its id, file, date and earlier notes. |
 | `save_board` / `open_board` / `list_boards` | Save a selection with notes on why; it reopens exactly as saved. |
+
+**New saves by themselves:** run `muser watch <folder>` once. While the service runs, every image that appears in the
+folder is indexed within about a minute, unless it is a copy. Put one line on why you kept it in a text file with the
+same name (`cat.jpg`, `cat.txt`), or let an agent do it with `save_image`. `muser watch` shows how things stand. What was
+in the folder before is counted but not touched; `muser index` adds it.
 
 The MCP server is a thin HTTP client of `muser serve` and auto-spawns it if it's not
 already running. Run over HTTP instead of stdio with `muser-mcp --http`

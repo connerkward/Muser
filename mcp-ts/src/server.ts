@@ -23,6 +23,8 @@ import {
   folders,
   findAncestors,
   fullDataUri,
+  notYet,
+  saveImage,
   getStatus,
   indexFolder,
   listBoards,
@@ -205,7 +207,7 @@ async function galleryResult(
         .join("\n")
     : leftOut
       ? `No matches left after leaving out what was already ${leftOut}. Try other words, or exclude="none".`
-      : "No matches found. Index some images first with index_folder.";
+      : `No matches found. Index some images first with index_folder.${await notYet()}`;
   const meta = await buildLlmMeta(mode, query, folder, results, refinements);
 
   const content: Array<
@@ -465,7 +467,7 @@ export function createServer(): McpServer {
         const why =
           a.status === "not_yet_indexed"
             ? "Nothing is indexed yet for the current model. Run index_folder first."
-            : `Searched, but nothing is left to show${left ? ` (left out: ${left})` : ""}.`;
+            : `Searched, but nothing is left to show${left ? ` (left out: ${left})` : ""}.${await notYet()}`;
         return { content: [{ type: "text", text: why }] };
       }
       await markSeen(rest.context, a.results);
@@ -486,6 +488,25 @@ export function createServer(): McpServer {
         },
         content,
       };
+    },
+  );
+
+  // ---- Keep an image with its why (muser/ingest.py) -------------------------
+  server.tool(
+    "save_image",
+    "Keep an image in the user's library with one line on why; it can be found at once. Give image_path (it stays " +
+      "where it is) or image_base64 (saved into the watched folder).",
+    {
+      image_path: z.string().optional().describe("An image on the machine Muser runs on"),
+      image_base64: z.string().optional().describe("The bytes of an image, base64"),
+      why: z.string().optional().describe("One line on what it is kept for"),
+      why_by: z.enum(["conner", "agent"]).optional().describe('"conner" only for the user\'s own words'),
+    },
+    async ({ image_path, image_base64, why, why_by }) => {
+      await ensureService();
+      const r = await saveImage({ path: image_path, image_b64: image_base64, why, actor: why_by ?? "agent" });
+      const whys = r.why.map((w) => `\n  why (${w.provenance}): ${w.text}`).join("");
+      return { content: [{ type: "text", text: `Saved ${r.image_id} · ${r.path}${whys}` }] };
     },
   );
 

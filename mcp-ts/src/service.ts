@@ -58,6 +58,7 @@ export interface StatusResponse {
   ready?: boolean;
   task?: unknown;
   metadata?: unknown;
+  ingest?: Ingest;
 }
 export interface IndexResponse {
   added: number;
@@ -175,6 +176,26 @@ export const findAncestors = (seed: {
   exclude?: Exclude;
   min_aesthetic?: number;
 }) => sendJson<Ancestors>("/api/ancestors", seed);
+
+/** GET /api/ingest: is everything new in the watched folders searchable yet (muser/ingest.py)? */
+export interface Ingest {
+  state: "off" | "starting" | "behind" | "up_to_date" | "error";
+  waiting: number;
+  error: string | null;
+  missing_folders: string[];
+}
+/** What an empty answer may be missing, as a sentence, or "". */
+export async function notYet(): Promise<string> {
+  const i = (await getStatus().catch(() => null))?.ingest;
+  if (i?.state === "behind") return ` ${i.waiting} new files are not indexed yet: try again in a minute.`;
+  if (i?.state === "error")
+    return ` New files are not coming in: ${i.error ?? `missing folder ${i.missing_folders.join(", ")}`}.`;
+  return "";
+}
+
+/** POST /api/capture: keep an image and one line on why. */
+export const saveImage = (body: { path?: string; image_b64?: string; why?: string; actor?: string }) =>
+  sendJson<{ image_id: string; path: string; why: { text: string; provenance: string }[] }>("/api/capture", body);
 
 /** POST /api/feedback: remember that images were seen, used or rejected in a project. */
 export const recordFeedback = (context: string, kind: FeedbackKind, paths: string[], note?: string) =>
