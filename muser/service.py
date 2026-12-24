@@ -3094,6 +3094,8 @@ def create_app(model: str = DEFAULT_MODEL):
     THUMB_CACHE.mkdir(parents=True, exist_ok=True)
     THUMB_KEY_VERSION = "v2-smartcrop"
 
+    _thumb_locks = [threading.Lock() for _ in range(64)]
+
     def _thumb_cache_path(path: str, size: int, fit: str):
         import hashlib
         try:
@@ -3115,27 +3117,32 @@ def create_app(model: str = DEFAULT_MODEL):
             return None
         if cached.exists():
             return cached
-        from .embedders import _load_rgb
-        try:
-            img = _load_rgb(path, max_side=max(size * 2, 1024))
-            if fit == "contain":
-                from PIL import Image
-                sq = img.copy(); sq.thumbnail((size, size), Image.LANCZOS)
-            else:
-                sq = _smart_crop_square(img, size)
-            # one temp file per thread: the pre-warmer and a request often build the same thumb at once, and
-            # with a shared name the first to finish renamed it away from the other (a random "thumb failed")
-            tmp = cached.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
-            sq.save(tmp, "JPEG", quality=82, optimize=False)
+        # One builder per thumb: the pre-warmer and a request often want the same one at once. Replacing a finished
+        # file while it is being sent fails on Windows, so whoever waited takes what the first one made.
+        with _thumb_locks[hash(cached.name) % len(_thumb_locks)]:
+            if cached.exists():
+                return cached
+            from .embedders import _load_rgb
             try:
-                tmp.replace(cached)  # atomic swap so partial writes never serve
-            except PermissionError:  # Windows: the other one was first and its file is open. It is the same thumb
-                tmp.unlink(missing_ok=True)
-                if not cached.exists():
-                    raise
-            return cached
-        except Exception:
-            return None
+                img = _load_rgb(path, max_side=max(size * 2, 1024))
+                if fit == "contain":
+                    from PIL import Image
+                    sq = img.copy(); sq.thumbnail((size, size), Image.LANCZOS)
+                else:
+                    sq = _smart_crop_square(img, size)
+                # one temp file per thread and process: with a shared name the first to finish
+                # renames it away from the other
+                tmp = cached.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
+                sq.save(tmp, "JPEG", quality=82, optimize=False)
+                try:
+                    tmp.replace(cached)  # atomic swap so partial writes never serve
+                except PermissionError:  # Windows, another Muser process was first: the same thumb
+                    tmp.unlink(missing_ok=True)
+                    if not cached.exists():
+                        raise
+                return cached
+            except Exception:
+                return None
 
     import concurrent.futures as _cf
     # one shared pool so search results warm in parallel (PIL releases the GIL on
