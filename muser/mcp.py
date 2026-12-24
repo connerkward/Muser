@@ -61,6 +61,7 @@ from mcp.server.fastmcp import FastMCP, Image
 
 SERVICE_URL = os.environ.get("MUSER_SERVICE_URL", "http://127.0.0.1:7777")
 _SPAWN_TIMEOUT = 120.0  # first start loads the model; can take a while
+INDEX_WAIT = 45.0      # MCP clients give up on a call after 60 s by default (the SDK's request timeout); answer before that
 
 mcp = FastMCP("muser")
 
@@ -382,7 +383,19 @@ def index_folder(folder: str, recursive: bool = True) -> str:
         recursive: Descend into subfolders (default True).
     """
     ensure_service()
-    r = _post_json("/api/index", {"folder": folder, "recursive": recursive})
+    from .indexjob import follow
+
+    try:
+        job = _post_json("/api/index", {"folder": folder, "recursive": recursive})
+        r = follow(lambda: _get_json("/api/status"), job["folder"], at_most=INDEX_WAIT)
+    except urllib.error.HTTPError as e:             # not a folder, or the service is busy with another job
+        return f"Not indexed: {json.load(e).get('detail', e)}"
+    except RuntimeError as e:
+        return f"Indexing {folder} failed: {e}"
+    if r is None:
+        t = _get_json("/api/status").get("task") or {}
+        return (f'Still indexing {folder}: {t.get("done", 0)} of {t.get("total", 0)}. It goes on by itself; index_info shows the count.'
+                if t.get("kind") == "indexing" else f"Indexed {folder}. index_info shows how many images are searchable.")
     return (
         f'Indexed {folder}: +{r["added"]} added, {r["updated"]} updated, '
         f'{r["removed"]} removed. {r["total"]} images now searchable.'

@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -96,8 +97,19 @@ def index(
     if not local:
         _ensure_service()
         con.print(f"[dim]indexing {folder} via service…[/]")
-        r = _post("/api/index", {"folder": folder, "recursive": recursive})
-        con.print(f"  +{r['added']} added · {r['updated']} updated · {r['removed']} removed · {r['total']} total")
+        from .indexjob import follow
+
+        try:
+            job = _post("/api/index", {"folder": folder, "recursive": recursive})
+            r = follow(lambda: _get("/api/status"), job["folder"], lambda d, t: con.print(f"  embedding {d}/{t}", end="\r"))
+        except urllib.error.HTTPError as e:         # not a folder, or the service is busy with another job
+            con.print(f"[red]not indexed:[/] {json.load(e).get('detail', e)}")
+            raise typer.Exit(1) from None
+        except RuntimeError as e:
+            con.print(f"[red]indexing failed:[/] {e}")
+            raise typer.Exit(1) from None
+        con.print(f"  +{r['added']} added · {r['updated']} updated · {r['removed']} removed · {r['total']} total" if r
+                  else "  finished (the service no longer has the counts)")
         return
 
     from .index import MuserIndex
