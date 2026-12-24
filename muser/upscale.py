@@ -87,11 +87,8 @@ def _pick_device():
     pin float32 across all backends for consistent output."""
     import torch
 
-    if torch.backends.mps.is_available():
-        return torch.device("mps"), torch.float32
-    if torch.cuda.is_available():
-        return torch.device("cuda"), torch.float32
-    return torch.device("cpu"), torch.float32
+    from .embedders import _device as pick  # leaves out a Mac GPU that computes wrong numbers
+    return torch.device(pick()), torch.float32
 
 
 def _load_model():

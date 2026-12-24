@@ -67,6 +67,33 @@ def test_reveal_never_raises(tmp_path, monkeypatch):
     service._reveal(_png(tmp_path / "r.png"))
 
 
+def test_a_gpu_that_computes_wrong_numbers_is_not_used(monkeypatch, capsys):
+    import torch
+    import torch.nn.functional as F
+
+    from muser import embedders
+
+    real_linear, real_to = F.linear, torch.Tensor.to
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr(torch.Tensor, "to", lambda t, *a, **k: t.clone() if a == ("mps",) else real_to(t, *a, **k))
+    embedders._mps_ok.cache_clear()
+    assert embedders._device() == "mps"
+    calls = []
+
+    def drops_the_bias_on_the_gpu(x, w, b=None):
+        calls.append(1)
+        return real_linear(x, w, b if len(calls) == 1 else None)  # first call: CPU, second: GPU
+
+    monkeypatch.setattr(F, "linear", drops_the_bias_on_the_gpu)
+    embedders._mps_ok.cache_clear()
+    try:
+        assert embedders._device() == "cpu"
+        assert "wrong results" in capsys.readouterr().err
+    finally:
+        embedders._mps_ok.cache_clear()
+
+
 def test_e2e_index_and_search(tmp_path):
     from muser.index import MuserIndex
 

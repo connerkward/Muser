@@ -45,14 +45,36 @@ def _load_rgb(path: str, max_side: int = 1024):
     return img
 
 
+@functools.lru_cache(maxsize=1)
+def _mps_ok() -> bool:
+    """True when the Mac GPU is there and adds up (checked once per process, a few ms).
+
+    Some Macs return wrong numbers for a linear layer with a bias and raise nothing
+    (Apple M1 virtual machine, macOS 26.7.3, torch 2.12 and 2.16: every query found the
+    same image, CEN-264). Vectors made there are useless, so such a GPU is not used."""
+    import torch
+    import torch.nn.functional as F
+
+    if not torch.backends.mps.is_available():
+        return False
+    g = torch.Generator().manual_seed(0)
+    x, w, b = (torch.randn(*s, generator=g) for s in ((8, 50, 64), (64, 64), (64,)))
+    try:
+        good = torch.allclose(F.linear(x, w, b), F.linear(x.to("mps"), w.to("mps"), b.to("mps")).cpu(), rtol=1e-3, atol=1e-3)
+    except RuntimeError:
+        good = False
+    if not good:
+        import sys
+        print("muser: this Mac's GPU gives wrong results (torch MPS), using the CPU instead", file=sys.stderr)
+    return good
+
+
 def _device() -> str:
     import torch
 
     if torch.cuda.is_available():
         return "cuda"
-    if torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
+    return "mps" if _mps_ok() else "cpu"
 
 
 def _l2(x: np.ndarray) -> np.ndarray:

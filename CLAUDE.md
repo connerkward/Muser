@@ -323,7 +323,9 @@ pass over the 17.9k uniques, so reserved for selective lookups, not wired in.
   the shipped default must be a 2026 frontier model.
 - Big/corrupt images: `_load_rgb` disables PIL's bomb guard (trusted local files)
   and downscales to ≤1024px before encoding.
-- MPS is used automatically on Apple Silicon (CUDA on NVIDIA, CPU otherwise).
+- MPS is used automatically on Apple Silicon (CUDA on NVIDIA, CPU otherwise), after a one-time check that it computes
+  right (`embedders._mps_ok`): some Macs return wrong numbers for a linear layer with a bias, silently (CEN-264). Pick
+  the device through `embedders._device()`, never `torch.backends.mps.is_available()`.
 - **Cross-platform:** core (index/search/serve/web/CLI/MCP) runs on macOS/Windows/Linux.
   OS-specific bits branch on `platform.system()` and degrade to a clear 501 when the tool
   is absent: `_reveal` (open -R / explorer /select / FileManager1 D-Bus + xdg-open),

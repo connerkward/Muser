@@ -64,8 +64,8 @@ def _load_model():
         sd = load_file(hf_hub_download(HF_REPO, "model.safetensors"))
         sd = {k[4:] if k.startswith("vit.") else k: v for k, v in sd.items()}  # strip 'vit.'
         net.load_state_dict(sd)
-        dev = ("mps" if torch.backends.mps.is_available()
-               else "cuda" if torch.cuda.is_available() else "cpu")
+        from .embedders import _device
+        dev = _device()
         net = net.to(dev).eval()
         # Authors' test transform: Resize(440) → CenterCrop(384) → ToTensor → ImageNet norm.
         prep = T.Compose([
