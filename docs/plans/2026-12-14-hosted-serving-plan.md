@@ -6,7 +6,7 @@ Architecture (CEN-78, supersedes parity): lappy-heavy MUSER is sole producer and
 ## Order
 1. CEN-79 record schema + validator (local, done as `muser/imagerecord.py`). Everything else keys on it.
 2. CEN-78 local producer export: `muser export-replica` writes JSONL of records + vectors (+ concept-bank vectors) to a directory; `--rebuild` is idempotent. Local, no Cloudflare. Done except concept-bank vectors (waits on the step 3 encoder choice): `muser records --out R` (`muser/records.py`, CEN-79 producer), then `muser export-replica R --out X --vectors V`. Records do not yet fill note_ids, wiki_refs, board_ids, ocr, junk or tags.
-3. CEN-72 encoder benchmark (concept-bank synthesis vs true text encoder, EmbeddingGemma-2, hosted SigLIP2 text, Modal). Needs real queries; local only until a hosted option is chosen. Gates the offline text path.
+3. CEN-72 encoder benchmark (concept-bank synthesis vs true text encoder, EmbeddingGemma-2, hosted SigLIP2 text, Modal). Needs real queries; local only until a hosted option is chosen. Gates the offline text path. Concept bank measured on COCO 2026-12-24 (`docs/experiments/2026-12-24-cen72-concept-bank.md`): large quality loss.
 4. CEN-76 Worker + Vectorize + D1 + auth + Drive streaming (first Cloudflare work; needs Conner's account/token).
 5. CEN-74 retrieval endpoint and MCP `search_media` (seed image / image id / text -> ~9 ancestors).
 6. CEN-75 ingest watcher + capture-why + health/status endpoint.
