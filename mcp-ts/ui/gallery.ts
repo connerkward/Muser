@@ -32,6 +32,16 @@ export interface Hit {
   aesthetic?: number;
   /** On a board: why this image was picked. */
   why?: string | null;
+  /** An ancestor's card (muser/card.py): why it was saved, from where, why it shows now, what it connects to. */
+  card?: {
+    why: string | null;
+    why_by: string | null;
+    inferred: string | null;
+    from: string;
+    date: string;
+    now: string;
+    tie: string | null;
+  };
 }
 export interface Payload {
   /** Which search produced these results — selects the active tab on render. */
@@ -740,9 +750,10 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
   function renderCards(hits: Hit[]): void {
     grid.replaceChildren();
     const total = hits.length;
-    const shown = expanded ? hits : hits.slice(0, COLLAPSED_COUNT);
+    const most = isBoard ? 9 : COLLAPSED_COUNT; // a board of nine is seen whole
+    const shown = expanded ? hits : hits.slice(0, most);
     // Toggle button: only meaningful when there's a tail to hide.
-    if (total > COLLAPSED_COUNT) {
+    if (total > most) {
       expandRow.hidden = false;
       expandBtn.textContent = expanded ? "Show less ▴" : `Show all ${total} results ▾`;
     } else {
@@ -787,6 +798,17 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
       meta.append(Object.assign(document.createElement("div"), { className: "name", textContent: name }));
       if (hit.why) {
         meta.append(Object.assign(document.createElement("div"), { className: "why", textContent: hit.why }));
+      }
+      if (hit.card) {
+        const c = hit.card;
+        const line = (className: string, textContent: string) =>
+          meta.append(Object.assign(document.createElement("div"), { className, textContent }));
+        // The user's own words are quoted; an agent's note and a guess say what they are.
+        if (c.why) line("why", c.why_by === "conner" ? `“${c.why}”` : `Agent's note: ${c.why}`);
+        else line("why guess", "No why saved");
+        line("fact", `From ${c.from}, ${c.date}`);
+        if (c.tie) line("fact", c.tie.charAt(0).toUpperCase() + c.tie.slice(1));
+        line("fact", `Now: ${c.now}`);
       }
       card.append(meta);
       // One click does BOTH: (a) the existing add-to-prompt action, and

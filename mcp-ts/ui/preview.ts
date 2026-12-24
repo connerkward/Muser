@@ -73,4 +73,26 @@ const gallery = createGallery({
   onReveal: (path) => gallery.setStatus(`(preview) reveal ${path}`),
 });
 
-gallery.render({ mode: "text", folder: FOLDER, query: "a red circle", results: SAMPLE });
+// ?ancestors shows the cards of find_ancestors.
+if (new URLSearchParams(location.search).has("ancestors")) {
+  const facts = { from: "ideas-stairs", date: "2026-03-02" };
+  gallery.render({
+    mode: "board",
+    title: "Ancestors of red-circle.png",
+    folder: FOLDER,
+    query: "",
+    results: SAMPLE.map((h, i) => ({
+      ...h,
+      card: {
+        ...facts,
+        why: ["the low light on the stairs", "strong contrast", null][i % 3] ?? null,
+        why_by: ["conner", "agent", null][i % 3] ?? null,
+        inferred: i % 3 === 2 ? "inference: no why was saved" : null,
+        now: `close to the seed (${h.score}); not shown before`,
+        tie: i % 2 ? null : 'on the board "Gate" (2026-04-01)',
+      },
+    })),
+  });
+} else {
+  gallery.render({ mode: "text", folder: FOLDER, query: "a red circle", results: SAMPLE });
+}

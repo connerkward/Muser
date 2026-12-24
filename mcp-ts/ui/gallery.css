@@ -529,3 +529,22 @@ input[type="color"] {
   opacity: 0.8;
   overflow-wrap: anywhere;
 }
+.meta .why.guess {
+  font-style: italic;
+  opacity: 0.6;
+}
+.meta .fact {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  opacity: 0.6;
+  overflow-wrap: anywhere;
+}
+
+/* Phone width: the folder box and full-screen button go under the tabs, and the search box may shrink. */
+@media (max-width: 560px) {
+  header { flex-wrap: wrap; }
+  .sp { flex-basis: 100%; }
+  .scope { flex: 1 1 200px; min-width: 0; }
+  form input[type="text"], form input[type="search"] { min-width: 0; }
+}

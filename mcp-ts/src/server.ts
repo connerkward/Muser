@@ -487,7 +487,8 @@ export function createServer(): McpServer {
       return {
         structuredContent: {
           mode: "board", folder: rest.folder ?? "", query: text ?? "", title: `Ancestors of ${seed}`,
-          results: await attachThumbs(a.results),
+          // the gallery shows the card; the list of whys is for the model
+          results: await attachThumbs(a.results.map((r) => ({ ...r, why: null }))),
         },
         content,
       };

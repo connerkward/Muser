@@ -159,7 +159,15 @@ export interface Ancestor extends SearchHit {
   why: { text: string; at: string; provenance: string; board_id: string }[];
   caption: { text: string; provenance: string } | null;
   /** What the image's card says (muser/card.py). `inferred` is a guess from dates and folders, never a why. */
-  card: { inferred: string | null; now: string; tie: string | null };
+  card: {
+    why: string | null;
+    why_by: string | null;
+    inferred: string | null;
+    from: string;
+    date: string;
+    now: string;
+    tie: string | null;
+  };
 }
 export interface Ancestors {
   status: "ok" | "empty" | "not_yet_indexed";
