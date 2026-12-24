@@ -16,6 +16,7 @@ from muser.imagerecord import file_image_id, content_hash, image_id
 from muser.ingest import Whys
 from muser.paths import MUSER_HOME
 from muser.replica import load_records
+from muser.source import source
 
 _DERIVED = ("caption", "aesthetic", "junk", "nsfw", "ai_likelihood", "palette", "embedding_model")
 
@@ -144,6 +145,11 @@ def build_records(paths, model: str, previous: list[dict] | None = None, root: P
             rec["width"], rec["height"] = dims
         if taken:
             rec["captured_at"], rec["capture_method"] = taken, "camera"
+        came = next((s for p, _, _ in files if (s := source(p))), {})      # a copy may have lost it: then what was read before stays
+        if came:
+            for key in ("source_url", "source_image_url", "platform"):
+                rec.pop(key, None)
+            rec.update(came)
         rec["why"] = _merge_whys(rec.get("why", []), whys.get(iid, []))
         rec["board_ids"] = [b["board_id"] for b in reversed(boards) if iid in b["image_ids"]]
         if iid in use:
@@ -157,7 +163,7 @@ def build_records(paths, model: str, previous: list[dict] | None = None, root: P
         here = {p for p, _, _ in files}
         near = {by_path[m] for group in dupes.values() if here & set(group) for m in group if m in by_path}
         rec["related_image_ids"] = sorted(near - {iid})
-        rec["provenance"] = {**rec.get("provenance", {}), **{k: "derived" for k in derived}}
+        rec["provenance"] = {**rec.get("provenance", {}), **{k: "derived" for k in derived}, **{k: "harvested" for k in came}}
         records[iid] = rec
 
     out = [records[i] for i in sorted(records)]

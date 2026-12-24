@@ -38,6 +38,7 @@ export interface Hit {
     why_by: string | null;
     inferred: string | null;
     from: string;
+    source?: { source_url: string; platform: string } | null;
     date: string;
     now: string;
     tie: string | null;
@@ -806,7 +807,7 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
         // The user's own words are quoted; an agent's note and a guess say what they are.
         if (c.why) line("why", c.why_by === "conner" ? `“${c.why}”` : `Agent's note: ${c.why}`);
         else line("why guess", "No why saved");
-        line("fact", `From ${c.from}, ${c.date}`);
+        line("fact", `From ${c.source ? `${c.source.platform}, in ` : ""}${c.from}, ${c.date}`);
         if (c.tie) line("fact", c.tie.charAt(0).toUpperCase() + c.tie.slice(1));
         line("fact", `Now: ${c.now}`);
       }

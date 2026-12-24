@@ -55,7 +55,7 @@ def same_day(stamps: dict[str, float]) -> dict[tuple[str, int], int]:
 
 
 def card(r: dict, *, whys: list[dict], boards: list[dict], use: dict | None, day: dict[tuple[str, int], int],
-         seed_text: str | None = None, seed_cluster: str | None = None, cluster: str | None = None) -> dict:
+         seed_text: str | None = None, seed_cluster: str | None = None, cluster: str | None = None, source: dict | None = None) -> dict:
     """`r` is one ancestor (path, image_id, score, folder, file_date). `whys`, `boards` and `use` are this image's."""
     his = [w for w in whys if w["provenance"] == "conner"]
     first = (his or whys or [None])[0]
@@ -87,5 +87,5 @@ def card(r: dict, *, whys: list[dict], boards: list[dict], use: dict | None, day
     else:
         tie = None
     return {"why": first and first["text"], "why_by": first and first["provenance"], "why_at": first and first["at"][:10],
-            "inferred": inferred, "from": where, "date": r["file_date"], "now": "; ".join(now), "tie": tie,
+            "inferred": inferred, "from": where, "source": source or None, "date": r["file_date"], "now": "; ".join(now), "tie": tie,
             "explain": {"seed_similarity": r["score"], "why_match": match, "same_cluster": same, "last_surfaced": last}}

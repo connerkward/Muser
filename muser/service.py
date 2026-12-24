@@ -28,6 +28,7 @@ from fastapi import File, Form, UploadFile
 from pydantic import BaseModel
 
 from . import ancestors, card
+from .source import source as _source
 from .index import IMAGE_EXTS, MetaFilter, MuserIndex, uid_for
 from .ingest import Ingest
 from .registry import DEFAULT_MODEL, load_model, model_names
@@ -2185,7 +2186,7 @@ def create_app(model: str = DEFAULT_MODEL):
             r["card"] = card.card(
                 r, whys=r["why"], boards=[b for b in boards if r["image_id"] in b["image_ids"]],
                 use=use.get(r["image_id"]), day=day, seed_text=req.text if kind == "text" else None,
-                seed_cluster=group.get(answer["seed"].get("path")), cluster=group.get(r["path"]))
+                seed_cluster=group.get(answer["seed"].get("path")), cluster=group.get(r["path"]), source=_source(r["path"]))
         _warm_thumbs([r["path"] for r in taken], size=540, fit="contain")
         return {**answer, "status": "ok" if taken else "empty", "results": taken, "left_out": dict(left)}
 

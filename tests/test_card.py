@@ -1,6 +1,7 @@
 """What an image's card and record say (CEN-79)."""
 import json
 import os
+import plistlib
 
 from PIL import Image
 
@@ -57,12 +58,14 @@ def test_record_carries_whys_boards_use_and_camera_date(tmp_path):
     assert json.dumps(again, sort_keys=True) == json.dumps(rec, sort_keys=True)      # nothing said twice
 
 
-def test_through_the_api(client, imgs, tmp_path):  # noqa: F811
+def test_through_the_api(client, imgs, tmp_path, monkeypatch):  # noqa: F811
     from muser.registry import DEFAULT_MODEL
+    monkeypatch.setattr("muser.source._attribute", lambda path: plistlib.dumps(["https://i.pinimg.com/a.jpg", "https://pinterest.com/pin/1/"]))
     client.idx.add_images(DEFAULT_MODEL, _Shade(), imgs)
     client.post("/api/capture", json={"path": imgs[0], "why": "that red", "actor": "conner"})
     c = client.post("/api/ancestors", json={"text": "10", "k": 1}).json()["results"][0]["card"]
     assert c["why"] == "that red" and "not shown before" in c["now"]
+    assert c["source"] == {"source_url": "https://pinterest.com/pin/1/", "source_image_url": "https://i.pinimg.com/a.jpg", "platform": "pinterest"}
     client.post("/api/feedback", json={"context": "x", "kind": "seen", "paths": [imgs[0]]})
     a = client.post("/api/ancestors", json={"text": "10", "k": 1}).json()["results"][0]
     assert "last shown" in a["card"]["now"]

@@ -135,6 +135,7 @@ export async function findAncestors(env, origin, req) {
       card: {
         why: first?.text ?? null, why_by: first?.provenance ?? null, why_at: first?.at?.slice(0, 10) ?? null,
         inferred: first ? null : `inference: no why was saved. File dated ${r.day}, in ${r.folder}`, from: r.folder, date: r.day,
+        source: r.source_url ? { source_url: r.source_url, platform: r.platform } : null,
         now: [s != null && `close to the seed (${s.toFixed(2)})`, match.length && `the note says ${match.map(w => `"${w}"`).join(', ')}`,
           same && `same group as the seed (${r.cluster})`, u ? `last shown ${u.last.slice(0, 10)}` : 'not shown before'].filter(Boolean).join('; '),
         tie: u?.used_in ? `used in ${u.used_in}` : r.cluster ? `in the group ${r.cluster}` : null,
@@ -202,7 +203,7 @@ export async function status(env) {
 }
 
 // ---- the producer's side ---------------------------------------------------------------------------------------------------------------------
-const COLUMNS = ['image_id', 'digest', 'folder', 'day', 'caption', 'whys', 'cluster', 'related', 'junk', 'nsfw', 'aesthetic', 'width', 'height', 'drive_file_id'];
+const COLUMNS = ['image_id', 'digest', 'folder', 'day', 'caption', 'whys', 'cluster', 'related', 'junk', 'nsfw', 'aesthetic', 'width', 'height', 'drive_file_id', 'source_url', 'platform'];
 
 async function push(env, url, request, what) {
   const get = request.method === 'GET';

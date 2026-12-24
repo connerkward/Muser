@@ -89,6 +89,7 @@ if (new URLSearchParams(location.search).has("ancestors")) {
         why_by: ["conner", "agent", null][i % 3] ?? null,
         inferred: i % 3 === 2 ? "inference: no why was saved" : null,
         now: `close to the seed (${h.score}); not shown before`,
+        source: i % 2 ? null : { source_url: "https://www.pinterest.com/pin/1/", platform: "pinterest" },
         tie: i % 2 ? null : 'on the board "Gate" (2026-04-01)',
       },
     })),

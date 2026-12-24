@@ -234,6 +234,8 @@ def find_ancestors(text: str | None = None, image_path: str | None = None, image
         c = r["card"]
         if c["inferred"]:
             lines.append(f'   {c["inferred"]}')
+        if c["source"]:
+            lines.append(f'   saved from: {c["source"]["source_url"]}')
         lines.append(f'   now: {c["now"]}' + (f'. Connects: {c["tie"]}' if c["tie"] else ""))
         if r["caption"]:
             lines.append(f'   caption (derived): {r["caption"]["text"]}')

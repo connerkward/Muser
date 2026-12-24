@@ -164,6 +164,8 @@ export interface Ancestor extends SearchHit {
     why_by: string | null;
     inferred: string | null;
     from: string;
+    /** The page the file was downloaded from, when the file still says so (muser/source.py). */
+    source: { source_url: string; platform: string } | null;
     date: string;
     now: string;
     tie: string | null;

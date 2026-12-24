@@ -3,7 +3,7 @@
 The library here stays the source of truth. The hosted copy (hosted/) can be deleted and filled again by the same command; only feedback and
 boards are born there, and they are fetched first, before anything is sent.
 
-What leaves the Mac: the image's id, a 320 px thumbnail, its vector, his notes, the caption, scores, date and the NAME of its folder. Never a full
+What leaves the Mac: the image's id, a 320 px thumbnail, its vector, his notes, the caption, scores, date, the web address it was saved from and the NAME of its folder. Never a full
 path, never an original, and nothing that was ever under proj-securestore (``build_replica`` checks that here once more).
 """
 from __future__ import annotations
@@ -65,7 +65,7 @@ def row(rec: dict) -> dict:
          "day": (rec.get("captured_at") or last.get("seen_at") or "")[:10] or None, "caption": rec.get("caption"),
          "whys": [{k: w.get(k) for k in ("text", "at", "provenance")} for w in rec.get("why") or []],
          "cluster": rec.get("cluster_id"), "related": rec.get("related_image_ids") or [], "drive_file_id": rec.get("drive_file_id"),
-         **{k: rec.get(k) for k in ("junk", "nsfw", "aesthetic", "width", "height")}}
+         **{k: rec.get(k) for k in ("source_url", "platform", "junk", "nsfw", "aesthetic", "width", "height")}}
     return {**r, "digest": hashlib.sha256(json.dumps(r, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]}
 
 

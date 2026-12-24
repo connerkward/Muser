@@ -1,7 +1,7 @@
 -- The hosted replica (CEN-76/78): everything here except what `origin = 'hosted'` says can be thrown away and pushed again from the Mac.
 CREATE TABLE IF NOT EXISTS images (
   n INTEGER PRIMARY KEY, image_id TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, folder TEXT, day TEXT, caption TEXT, whys TEXT NOT NULL DEFAULT '[]',
-  cluster TEXT, related TEXT NOT NULL DEFAULT '[]', junk REAL, nsfw REAL, aesthetic REAL, width INTEGER, height INTEGER, drive_file_id TEXT
+  cluster TEXT, related TEXT NOT NULL DEFAULT '[]', junk REAL, nsfw REAL, aesthetic REAL, width INTEGER, height INTEGER, drive_file_id TEXT, source_url TEXT, platform TEXT
 );
 -- rowid = images.n: looking a row up by an unindexed image_id would read the whole table for every image pushed
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, tokenize = 'porter unicode61');

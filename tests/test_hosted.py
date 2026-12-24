@@ -63,6 +63,7 @@ def test_mac_off_seed_to_ancestors(worker, library):
     tmp, recs, vecs = library
     push, read = worker()
     home, ids = tmp / "home", [r["image_id"] for r in recs]
+    recs[4] = {**recs[4], "source_url": "https://pinterest.com/pin/1/", "platform": "pinterest"}
     recs[11] = {**recs[11], "path_history": [{"path": "/x/proj-securestore/a.png", "seen_at": "2026-12-30T00:00:00Z"}]}
     Feedback(home).record("tea", "rejected", [identify(recs[1]["path_history"][0]["path"])])
     s = H.sync(push, *_write(tmp, recs, vecs), root=home)
@@ -72,6 +73,7 @@ def test_mac_off_seed_to_ancestors(worker, library):
     a = read.call("POST", "/api/ancestors", {"image_id": ids[0], "context": "tea"})
     assert a["status"] == "ok" and [r["image_id"] for r in a["results"]] == ids[2:11] and a["left_out"] == {"seed": 1, "context": 1}
     assert "secret-parent" not in json.dumps(a) and a["results"][1]["card"]["why"] == "the roof line" and a["results"][0]["folder"] == "ideas"
+    assert [r["card"]["source"] for r in a["results"][1:3]] == [None, {"source_url": "https://pinterest.com/pin/1/", "platform": "pinterest"}]
     assert all(r["thumb_url"] for r in a["results"]) and ids[11] not in json.dumps(read.call("GET", "/api/status")) + json.dumps(a)
     read.call("POST", "/api/feedback", {"context": "tea", "kind": "rejected", "image_ids": [ids[2]]})
     board = read.call("POST", "/api/boards", {"context": "tea", "images": [{"image_id": ids[4], "why": "calm"}]})

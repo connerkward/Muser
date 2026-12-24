@@ -477,6 +477,7 @@ export function createServer(): McpServer {
         lines.push(`${i + 1}. ${r.image_id} · ${r.score.toFixed(3)} · ${r.file_date} · ${r.path}`);
         for (const w of r.why) lines.push(`   why (${w.provenance}, ${w.at.slice(0, 10)}): ${w.text}`);
         if (r.card.inferred) lines.push(`   ${r.card.inferred}`);
+        if (r.card.source) lines.push(`   saved from: ${r.card.source.source_url}`);
         lines.push(`   now: ${r.card.now}${r.card.tie ? `. Connects: ${r.card.tie}` : ""}`);
         if (r.caption) lines.push(`   caption (derived): ${r.caption.text}`);
       });

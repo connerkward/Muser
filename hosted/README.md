@@ -13,7 +13,7 @@ Fewer than asked with `pool_exhausted: true`: Vectorize gives at most 100 neighb
 
 ## What is stored there
 
-Per image: id, thumbnail of 320 px, vector, notes, caption, scores, date, the *name* of its folder, Drive id if known. Never a full path, never an original, nothing
+Per image: id, thumbnail of 320 px, vector, notes, caption, scores, date, the web address it was saved from (without keys or logins), the *name* of its folder, Drive id if known. Never a full path, never an original, nothing
 that was ever under `proj-securestore`. By default the 6,510 images the free tier holds (5M numbers / 768): first those with a note, a board or a use, then the newest.
 The copy can be deleted and filled again. Only feedback and boards are born there; every sync fetches them first.
 
