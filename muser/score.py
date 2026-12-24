@@ -428,7 +428,7 @@ def _pickscore(paths: list[str], on_progress, batch_size: int = 16) -> np.ndarra
     import torch
     from transformers import AutoModel, AutoProcessor
 
-    from .embedders import _device, _load_rgb
+    from .embedders import _device, _load_rgb, _pooled
 
     cache = _read_cache(PICKSCORE_CACHE)
     out = np.zeros(len(paths), dtype=np.float32)
@@ -455,7 +455,7 @@ def _pickscore(paths: list[str], on_progress, batch_size: int = 16) -> np.ndarra
     with torch.no_grad():
         text_inputs = processor(text=[PICKSCORE_PROMPT], padding=True, truncation=True,
                                 max_length=77, return_tensors="pt").to(dev)
-        text_emb = model.get_text_features(**text_inputs)
+        text_emb = _pooled(model.get_text_features(**text_inputs))
         text_emb = text_emb / text_emb.norm(dim=-1, keepdim=True)
         logit_scale = float(model.logit_scale.exp())
 
@@ -467,7 +467,7 @@ def _pickscore(paths: list[str], on_progress, batch_size: int = 16) -> np.ndarra
             imgs = [_load_rgb(p) for p in chunk]
             with torch.no_grad():
                 img_inputs = processor(images=imgs, return_tensors="pt").to(dev)
-                img_emb = model.get_image_features(**img_inputs)
+                img_emb = _pooled(model.get_image_features(**img_inputs))
                 img_emb = img_emb / img_emb.norm(dim=-1, keepdim=True)
                 scores = (logit_scale * (img_emb @ text_emb.T)).squeeze(-1).float().cpu().numpy()
             for j, p in enumerate(chunk):
