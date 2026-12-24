@@ -68,6 +68,11 @@ def test_the_image_page(client, imgs, monkeypatch):  # noqa: F811
     client.post("/api/boards", json={"context": "castle", "title": "Gate", "images": [{"path": imgs[0], "why": "for the gate"}]})
     d = page()
     assert [(w["text"], w["provenance"]) for w in d["why"]] == [("that red", "conner"), ("for the gate", "agent")]
+    (b,) = client.get("/api/boards").json()["boards"]
+    (r,) = client.get(f"/api/boards/{b['board_id']}").json()["results"]
+    assert b["cover"] == imgs[0] and (r["uid"], r["hidden"]) == (uid_for(imgs[0]), False)
+    os.rename(imgs[0], imgs[0] + ".away.png")
+    assert client.get("/api/boards").json()["boards"][0]["cover"] is None
     assert d["boards"][0]["title"] == "Gate" and d["use"]["used_in"] == ["castle"]
 
 

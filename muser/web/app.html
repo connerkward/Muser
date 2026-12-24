@@ -498,6 +498,13 @@
   /* Results tab: run cards (grid) + run detail. Reuses .grid/.card idioms.
      Run cards carry more text than image cards, so the run list uses a slightly
      wider min track than the dense image grid. */
+  .boardcard { display:block; color:inherit; text-decoration:none; }
+  .boardcard img, .boardcard .none { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; background:var(--paper); }
+  #boardImages .boardcard img { aspect-ratio:1; }
+  .boardcard .bt { font:italic 400 16px/1.3 var(--serif); margin:8px 0 2px; overflow-wrap:anywhere; }
+  .boardcard:hover .bt { text-decoration:underline; text-underline-offset:2px; }
+  #boardTitle { font:italic 400 26px/1.25 var(--serif); margin:0 0 4px; overflow-wrap:anywhere; }
+  #boardImages { margin-top:20px; }
   #runGrid { grid-template-columns:repeat(auto-fill,minmax(248px,1fr)); gap:20px 18px; }
   .runcard { cursor:pointer; text-align:left; display:flex; flex-direction:column;
              background:var(--paper); border:1px solid var(--line); border-radius:10px;
@@ -1269,6 +1276,7 @@
     <!-- Review = NSFW tab; visible in normal mode, hidden in demo mode (syncNsfwNav) -->
     <button class="nav" data-view="review" style="display:none">Review</button>
     <button class="nav" data-view="ai">AI</button>
+    <button class="nav" data-view="boards">Boards</button>
     <button class="nav" data-view="results">Results</button>
     <button class="nav" data-view="jobs">Jobs</button>
     <!-- Triage = hidden personal Google-Photos sub-tool; only on the personal instance -->
@@ -1292,6 +1300,7 @@
   <button class="nav" id="navReview" style="display:none">Review</button>
   <button class="nav" id="navColor">Color</button>
   <button class="nav" id="navAI">AI</button>
+  <button class="nav" id="navBoards">Boards</button>
   <button class="nav" id="navResults">Results</button>
   <button class="nav" id="navJobs">Jobs</button>
   <!-- Triage = hidden personal Google-Photos sub-tool; revealed only when /api/status personal=true -->
@@ -1794,6 +1803,20 @@
   </div>
   <div style="font-size:11px;color:var(--mut);margin-bottom:14px">Ranks images by how much of the picked color(s) they contain — a separate <b>LAB color-palette index</b>, not the semantic model. Click a swatch or the picker to <b>add</b> a color; multi-color matches images containing <b>all</b> of them. Fully local, $0.</div>
   <div class="grid" id="colorGrid"></div>
+</div>
+
+<!-- Boards: what was picked for a project, in the order it was saved. Saved by agents (MCP) or /api/boards; read-only here. -->
+<div class="wrap" id="boardsView" style="display:none">
+  <div id="boardList">
+    <div class="row" style="margin-bottom:14px"><span class="mut" id="boardMsg" role="status"></span></div>
+    <div class="grid" id="boardGrid"></div>
+  </div>
+  <div id="boardDetail" style="display:none">
+    <button class="dback" id="boardBack">← all boards</button>
+    <h2 id="boardTitle"></h2>
+    <div class="mut" id="boardSub"></div>
+    <div class="grid" id="boardImages"></div>
+  </div>
 </div>
 
 <!-- Results tab: AI-generation pipeline runs (started from the cart's Generate
@@ -4509,7 +4532,7 @@ function whyHtml(d){
     <small>${w.provenance === "conner" ? "" : "agent's note, "}${esc((w.at||"").slice(0,10))}</small></div>`).join("");
   const facts = [];
   if (d.source) facts.push(`Saved from <a href="${esc(d.source.source_url)}" target="_blank" rel="noopener noreferrer">${esc(d.source.platform)}</a>`);
-  for (const b of d.boards||[]) facts.push(`On the board “${esc(b.title)}”, ${esc(b.created_at.slice(0,10))}`);
+  for (const b of d.boards||[]) facts.push(`On the board <a href="#/boards/${enc(b.board_id)}">${esc(b.title)}</a>, ${esc(b.created_at.slice(0,10))}`);
   const u = d.use || {};
   if ((u.used_in||[]).length) facts.push(`Used in ${u.used_in.map(esc).join(", ")}`);
   if ((u.rejected_in||[]).length) facts.push(`Rejected in ${u.rejected_in.map(esc).join(", ")}`);
@@ -4754,9 +4777,9 @@ function openDetail(uid){ showView("image", {uid}); }
 // ---- view switching (Search / Explore / Interesting / Review / AI / Image) ----
 // `image` is a *detail* view (no nav button) — it's only reached from hash
 // routing (#/image/<uid>) or programmatically via openDetail(uid).
-const VIEWS={search:"searchView",explore:"exploreView",faces:"facesView",interesting:"interestingView",review:"reviewView",color:"colorView",ai:"aiView",results:"resultsView",jobs:"jobsView",triage:"triageView",evaluate:"evaluateView",cleanup:"cleanupView",trash:"trashView",image:"imageView"};
-const NAVS={search:"navSearch",explore:"navExplore",faces:"navFaces",interesting:"navInteresting",review:"navReview",color:"navColor",ai:"navAI",results:"navResults",jobs:"navJobs",triage:"navTriage",evaluate:"navEvaluate",cleanup:"navCleanup",trash:"navTrash"};
-const VIEW_TITLES={search:"Search",explore:"Explore",faces:"Faces",interesting:"Interesting",review:"Review",color:"Color",ai:"AI",results:"Results",jobs:"Jobs",triage:"Triage",evaluate:"Evaluate",cleanup:"Cleanup",trash:"Trash",image:"Image"};
+const VIEWS={search:"searchView",explore:"exploreView",faces:"facesView",interesting:"interestingView",review:"reviewView",color:"colorView",ai:"aiView",boards:"boardsView",results:"resultsView",jobs:"jobsView",triage:"triageView",evaluate:"evaluateView",cleanup:"cleanupView",trash:"trashView",image:"imageView"};
+const NAVS={search:"navSearch",explore:"navExplore",faces:"navFaces",interesting:"navInteresting",review:"navReview",color:"navColor",ai:"navAI",boards:"navBoards",results:"navResults",jobs:"navJobs",triage:"navTriage",evaluate:"navEvaluate",cleanup:"navCleanup",trash:"navTrash"};
+const VIEW_TITLES={search:"Search",explore:"Explore",faces:"Faces",interesting:"Interesting",review:"Review",color:"Color",ai:"AI",boards:"Boards",results:"Results",jobs:"Jobs",triage:"Triage",evaluate:"Evaluate",cleanup:"Cleanup",trash:"Trash",image:"Image"};
 // Internal flag: when popstate or initial-route call showView, suppress the
 // pushState so back/forward don't double-stack history entries.
 let _suppressHistory=false;
@@ -4784,6 +4807,7 @@ function showView(v, opts){
   if(v==="review") loadScores("#reviewGrid","#rmsg","#rcat");
   if(v==="color") loadColor();
   if(v==="ai") loadAI();
+  if(v==="boards") openBoards(opts.board);
   if(v==="results") openResults(opts.runId);
   if(v==="jobs") startJobsPoll();
   if(v==="triage") loadTriage();
@@ -4801,9 +4825,9 @@ function showView(v, opts){
   // through _suppressHistory so back/forward don't stack duplicates.
   document.title = "Muser — " + (VIEW_TITLES[v] || "semantic image search");
   if(!_suppressHistory){
-    const url = v==="image" && opts.uid ? `#/image/${opts.uid}` : "#/" + v;
+    const url = v==="image" && opts.uid ? `#/image/${opts.uid}` : v==="boards" && opts.board ? `#/boards/${opts.board}` : "#/" + v;
     // Skip pushing if the hash already matches (e.g. user clicked the active tab).
-    if(location.hash !== url) history.pushState({view:v, uid:opts.uid||null}, "", url);
+    if(location.hash !== url) history.pushState({view:v, uid:opts.uid||null, board:opts.board||null}, "", url);
   }
 }
 // Wire the mini-nav buttons to the same showView pipeline.
@@ -4821,6 +4845,8 @@ function routeFromHash(){
   // nothing to render).
   const mi = h.match(/^#\/?image\/([a-f0-9]+)/i);
   if(mi) return {view:"image", uid:mi[1]};
+  const mb = h.match(/^#\/?boards\/(board_[a-f0-9]+)/i);
+  if(mb) return {view:"boards", board:mb[1]};
   // #/explore/<method>/<clusterId> — drilled into a single cluster. clusterId
   // may be negative, so allow a leading minus. method is [a-z]+ (hdbscan/kmeans).
   const mc = h.match(/^#\/?explore\/([a-z]+)\/(-?\d+)/i);
@@ -4837,13 +4863,13 @@ function viewFromHash(){ return routeFromHash().view; }
 window.addEventListener("popstate", (e) => {
   let route;
   if(e.state && e.state.view && e.state.view in VIEWS){
-    route = {view: e.state.view, uid: e.state.uid || null, cluster: e.state.cluster || null};
+    route = {view: e.state.view, uid: e.state.uid || null, board: e.state.board || null, cluster: e.state.cluster || null};
   } else {
     route = routeFromHash();
   }
   _suppressHistory = true;
   try {
-    showView(route.view, {uid: route.uid});
+    showView(route.view, {uid: route.uid, board: route.board});
     // Explore cluster drill-down: a state carrying `cluster` means we're INSIDE
     // a cluster (Forward into it, or reopen on reload); no cluster means we're
     // back at the cluster grid — close any open detail.
@@ -5014,6 +5040,41 @@ function relTime(ts){
   const day = h/24; if (day < 30) return `${Math.floor(day)}d ago`;
   return d.toLocaleDateString();
 }
+let _boardAsk = 0;      // only the newest request may draw
+async function openBoards(id){
+  const ask = ++_boardAsk, msg = $("#boardMsg"), grid = $("#boardGrid");
+  $("#boardList").style.display = id ? "none" : ""; $("#boardDetail").style.display = id ? "" : "none";
+  if (id) { grid.innerHTML = ""; $("#boardTitle").textContent = "Loading…"; $("#boardSub").textContent = ""; $("#boardImages").innerHTML = ""; }
+  else msg.textContent = "Loading…";
+  let d;
+  try {
+    const r = await fetch("/api/boards" + (id ? "/" + enc(id) : ""));
+    if (!r.ok) throw new Error((await r.json()).detail || r.status);
+    d = await r.json();
+  } catch (e) { if (ask === _boardAsk) (id ? $("#boardTitle") : msg).textContent = "Could not load: " + e.message; return; }
+  if (ask !== _boardAsk) return;
+  const many = (n) => `${n} image${n === 1 ? "" : "s"}`;
+  const pic = (path, size) => path ? `<img loading="lazy" decoding="async" alt="" src="/api/thumb?path=${enc(path)}&size=${size}">` : `<div class="none"></div>`;
+  if (!id) {
+    msg.textContent = d.boards.length ? "" : "No boards yet. An agent saves one when it settles on the pictures for a project.";
+    grid.innerHTML = d.boards.map(b => `<a class="boardcard" href="#/boards/${enc(b.board_id)}" data-board="${esc(b.board_id)}">${pic(b.cover, 540)}
+      <div class="bt">${esc(b.title || b.context_id)}</div>
+      <div class="dfact">${b.title ? esc(b.context_id) + ", " : ""}${many(b.image_ids.length)}, ${esc(b.created_at.slice(0,10))}</div></a>`).join("");
+    grid.querySelectorAll("a").forEach(a => a.onclick = (e) => { if (plainClick(e)) showView("boards", {board: a.dataset.board}); });
+    return;
+  }
+  const b = d.board, shown = d.results.filter(r => !r.hidden), hidden = d.results.length - shown.length;
+  $("#boardTitle").textContent = b.title || b.context_id;
+  $("#boardSub").textContent = [b.title ? `For ${b.context_id}` : "", b.created_at.slice(0,10), many(b.image_ids.length), b.query ? `searched for “${b.query}”` : "",
+    d.missing.length ? `${d.missing.length} no longer on this disk` : "", hidden ? `${hidden} hidden` : ""].filter(Boolean).join(" · ");
+  const by = b.actor === "conner" ? (w) => `“${esc(w)}”` : esc;
+  $("#boardImages").innerHTML = shown.map(r => `<a class="boardcard" href="#/image/${esc(r.uid)}" data-uid="${esc(r.uid)}" title="${esc(r.name)}">${pic(r.path, 540)}
+      ${r.why ? `<div class="bt">${by(r.why)}</div>` : `<div class="dfact" style="margin-top:8px">${esc(r.name)}</div>`}</a>`).join("");
+  $("#boardImages").querySelectorAll("a").forEach(a => a.onclick = (e) => { if (plainClick(e)) openDetail(a.dataset.uid); });
+}
+// A plain click stays in this page; with a modifier the browser opens the link in a new tab.
+function plainClick(e){ if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return false; e.preventDefault(); return true; }
+$("#boardBack").onclick = () => showView("boards");
 async function openResults(runId){
   if (runId) { openRunDetail(runId); return; }
   $("#runDetail").style.display = "none";
@@ -6515,7 +6576,7 @@ _statusOnce().then(s => {
   const r = routeFromHash();
   _suppressHistory = true;
   try {
-    showView(r.view, {uid: r.uid});
+    showView(r.view, {uid: r.uid, board: r.board});
     // Deep-link straight into a cluster (#/explore/<method>/<id>) → open it.
     if(r.view === "explore" && r.cluster && r.cluster.id != null){
       const c = r.cluster;
@@ -6523,11 +6584,12 @@ _statusOnce().then(s => {
     }
   } finally { _suppressHistory = false; }
   const url = r.view==="image" && r.uid ? `#/image/${r.uid}`
+            : r.view==="boards" && r.board ? `#/boards/${r.board}`
             : r.view==="explore" && r.cluster ? `#/explore/${r.cluster.method}/${r.cluster.id}`
             : "#/" + r.view;
   const state = r.view==="explore" && r.cluster
             ? {view:"explore", cluster:{method:r.cluster.method, id:r.cluster.id}}
-            : {view: r.view, uid: r.uid||null};
+            : {view: r.view, uid: r.uid||null, board: r.board||null};
   history.replaceState(state, "", url);
   // Landing on the Search tab with no query → show the curated showcase homepage.
   // Guard on an empty grid (same as setView): on initial boot both this routing
@@ -7291,10 +7353,10 @@ function syncPersonalNav(attempt=0){
     // AI (C2PA), Jobs, Color, and Results tabs are noise for a personal camera
     // roll — hide them on the personal instance.
     document.querySelectorAll('[data-view="ai"], #navAI, [data-view="jobs"], #navJobs, '
-      + '[data-view="color"], #navColor, [data-view="results"], #navResults')
+      + '[data-view="color"], #navColor, [data-view="results"], #navResults, [data-view="boards"], #navBoards')
       .forEach(b=>b.style.display="none");
     const cur=location.hash.replace(/^#\/?/,"");
-    if(["ai","jobs","color","results"].includes(cur)) showView("faces"); // off a hidden tab
+    if(["ai","jobs","color","results","boards"].includes(cur)) showView("faces"); // off a hidden tab
   }).catch(()=>{ if(attempt<8) setTimeout(()=>syncPersonalNav(attempt+1), 2500); });
 }
 function syncOutpaintingsNav(attempt=0){
@@ -7327,7 +7389,7 @@ function syncOutpaintingsNav(attempt=0){
     document.querySelectorAll(
       '[data-view="explore"], #navExplore, [data-view="faces"], #navFaces, '
       + '[data-view="color"], #navColor, [data-view="ai"], #navAI, '
-      + '[data-view="results"], #navResults, [data-view="jobs"], #navJobs, '
+      + '[data-view="results"], #navResults, [data-view="jobs"], #navJobs, [data-view="boards"], #navBoards, '
       + '#cartOpen, #indexPick').forEach(b=>b.style.display="none");
     // Always surface the metric tabs on this instance (Review is otherwise demo-gated).
     document.querySelectorAll('[data-view="interesting"], #navInteresting, [data-view="review"], #navReview')
@@ -7464,6 +7526,7 @@ function refreshActiveView(){
     if(_colorSet && _colorSet.length && typeof searchColor==="function") searchColor();
     return;
   }
+  if(v==="boards"){ _forceClean=false; openBoards(routeFromHash().board); return; }
   if(v==="ai"){ _forceClean=false; if(typeof loadAI==="function") loadAI(); return; }
 }
 // global keybind — 'd' toggles, only when NOT typing; Esc closes

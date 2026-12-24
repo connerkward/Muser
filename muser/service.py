@@ -2022,7 +2022,12 @@ def create_app(model: str = DEFAULT_MODEL):
 
     @app.get("/api/boards")
     def board_list(context: str | None = None):
-        return {"boards": _feedback.list_boards(context)}
+        # `cover`: the first picture whose file is still where it was and may be shown (demo mode hides some)
+        boards = _feedback.list_boards(context)
+        for b in boards:
+            at = [(b["files"].get(i) or {}).get("path") for i in b["image_ids"]]
+            b["cover"] = next((p for p in at if p and os.path.isfile(p) and not _hidden(p)), None)
+        return {"boards": boards}
 
     @app.get("/api/boards/{board_id}")
     def board_open(board_id: str):
@@ -2033,7 +2038,7 @@ def create_app(model: str = DEFAULT_MODEL):
             raise HTTPException(404, f"no such board: {board_id}")
         at = _feedback.locate(board, lambda: state.index.paths(state.model_name))
         results = [{"path": at[i], "name": os.path.basename(at[i]), "score": 1.0, "dupes": [at[i]], "dupe_count": 1,
-                    "image_id": i, "why": board["why_notes"].get(i)} for i in board["image_ids"] if at[i]]
+                    "image_id": i, "why": board["why_notes"].get(i), "uid": uid_for(at[i]), "hidden": bool(_hidden(at[i]))} for i in board["image_ids"] if at[i]]
         return {"board": board, "results": results, "missing": [i for i in board["image_ids"] if not at[i]]}
 
     # ---- New saves by themselves, with their why (CEN-75, muser/ingest.py) ----
