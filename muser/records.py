@@ -128,8 +128,8 @@ def build_records(paths, model: str, previous: list[dict] | None = None, root: P
             quality = _junk(_fresh(cleanup.get(p), st))
             if quality is not None:
                 derived.setdefault("junk", quality)
-            if "nsfw" in s:
-                derived.setdefault("nsfw", s["nsfw"])
+            if "nsfw" in s or "nsfw_consensus" in s:      # the same number the service hides by
+                derived.setdefault("nsfw", s.get("nsfw_consensus", s.get("nsfw")))
             pal = _fresh(color.get(p), st).get("palette")
             if pal:
                 derived.setdefault("palette", pal)

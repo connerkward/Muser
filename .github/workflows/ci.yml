@@ -14,6 +14,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  hosted:
+    name: hosted copy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm test
+        working-directory: hosted
+      - run: pip install pytest pillow && python -m pytest tests/test_hosted.py -v
+        env:
+          PYTHONPATH: .
+
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

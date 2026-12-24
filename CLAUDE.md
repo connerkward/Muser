@@ -81,7 +81,7 @@ See `REQUIREMENTS.md` for scope/decisions.
   `image_id` or `image_b64`) → about nine images in the search's own order. It only leaves things out (seed, copies by
   content or album cover, junk ≥ 70, NSFW, `proj-securestore`, what `context` rejected) and counts why (`left_out`);
   it adds no ranking on purpose. `status` is `ok | empty | not_yet_indexed`, never a silent empty list. MCP:
-  `find_ancestors` in both servers. Local only; the hosted Worker (CEN-76) is to answer the same shape.
+  `find_ancestors` in both servers. Local only; `hosted/` answers the same shape when the Mac is off.
 - `muser/ingest.py` — **new saves by themselves + capture-why** (CEN-75; stdlib). `muser watch <folder>` →
   `~/.muser/watch.json`; one daemon thread polls (`look()`, 45k files ≈ 0.2 s), waits until size+mtime hold still for one
   look, skips byte copies, hidden/`sync-conflict` files and `proj-securestore`, and only ever adds rows. Files present
@@ -95,6 +95,10 @@ See `REQUIREMENTS.md` for scope/decisions.
   rebuild refreshes derived fields and never changes an earlier why. `muser export-replica R --out X --vectors V` leaves
   out any content that was ever under `proj-securestore`. `card.py` = the short form on each `/api/ancestors` result
   (why, from, why now, strongest tie); without a why it says `inference: …`, never a made-up why.
+- `hosted/` + `muser/hosted.py` — **the hosted copy** (CEN-76, not deployed): Cloudflare Worker (plain JS, D1 + Vectorize, bearer token per agent, HTTP and MCP)
+  that answers `find_ancestors` without the Mac; `muser sync-hosted X --vectors V --to URL` fetches the feedback given there, then sends what changed. No path,
+  no original and nothing from `proj-securestore` leaves the Mac. A change to `ancestors.pick` or `Feedback.excluded` belongs in `hosted/src/index.js` too.
+  `cd hosted && npm test`; `hosted/README.md`.
 - `muser/caption.py` — per-image natural-language captions via **OpenAI GPT-4o-mini**
   (chat-completions, stdlib `urllib` only — no `openai` SDK dep). System prompt
   baked for SDXL/Flux LoRA captions (one sentence, concrete subjects, no style
@@ -173,7 +177,7 @@ See `REQUIREMENTS.md` for scope/decisions.
   /api/search-upload and /api/search-color leave those images (or any grouped copy) out and still fill `k`
   (`_in_context` in service.py). Last of used/rejected wins. Saving a board records its images as used. Endpoints:
   GET|POST /api/feedback, GET|POST /api/boards, GET /api/boards/{id}. Both MCP servers expose it and record a
-  search's results as seen. Not in the web UI or the hosted replica yet.
+  search's results as seen. Not in the web UI yet.
 - `muser/albums.py` — **album facet** (outpaintings curation). Crops each outpainting to
   the fixed album-art box (`x∈[0.52,0.64] y∈[0.13,0.74]`, derived from cross-variant
   variance + confirmed by the ComfyUI outpaint pad), embeds the region (SigLIP), clusters

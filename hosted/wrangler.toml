@@ -1,0 +1,14 @@
+# Not deployed yet. How to: README.md. The database id is filled in after `wrangler d1 create muser`.
+name = "muser-hosted"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+# secret (wrangler secret put): TOKENS
+
+[[d1_databases]]
+binding = "DB"
+database_name = "muser"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[vectorize]]
+binding = "VECTORS"
+index_name = "muser"

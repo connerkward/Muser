@@ -649,5 +649,27 @@ def export_replica_cmd(
         typer.echo(f"vectors={len(text.splitlines())} without_vector={missing}")
 
 
+@app.command("sync-hosted")
+def sync_hosted_cmd(
+    replica: str = typer.Argument(..., help="Replica JSONL from export-replica"),
+    vectors: str = typer.Option(..., "--vectors", help="Its vectors (JSONL, same command)"),
+    url: str = typer.Option(..., "--to", envvar="MUSER_HOSTED_URL", help="https://... of the hosted copy"),
+    most: int = typer.Option(None, "--most", help="At most this many images (default: what the free tier holds)"),
+    allow_shrink: bool = typer.Option(False, "--allow-shrink", help="Also when over half of the hosted images would go"),
+):
+    """Make the hosted copy equal to this library and fetch the feedback given there (CEN-76). Token: MUSER_HOSTED_TOKEN."""
+    from muser.hosted import Hosted, HostedError, sync
+    from muser.index import MuserIndex
+    token = os.environ.get("MUSER_HOSTED_TOKEN")
+    if not token:
+        raise typer.BadParameter("set MUSER_HOSTED_TOKEN to the push token")
+    try:
+        s = sync(Hosted(url, token), replica, vectors, version=MuserIndex().version, most=most, allow_shrink=allow_shrink)
+    except HostedError as e:
+        typer.echo(f"stopped: {e}", err=True)
+        raise typer.Exit(1)
+    typer.echo(" ".join(f"{k}={v}" for k, v in s.items()))
+
+
 if __name__ == "__main__":
     app()

@@ -90,6 +90,10 @@ class Feedback:
         rows = [{"event_id": "ev_" + uuid.uuid4().hex, "image_id": i["image_id"], "kind": kind,
                  "context_id": context, "at": at, "actor": actor, "note": note,
                  "path": i.get("path"), "size": i.get("size")} for i in images]
+        self._append(rows)
+        return rows
+
+    def _append(self, rows: list[dict]) -> None:
         if rows:
             data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode()
             self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -101,7 +105,19 @@ class Feedback:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
-        return rows
+
+    def adopt(self, events: list[dict], boards: list[dict]) -> int:
+        """Keep events and boards that were made on the hosted copy (CEN-76), under their own ids. Again = nothing new."""
+        have = {e.get("event_id") for e in self.events()}
+        rows = [{k: e.get(k) for k in ("event_id", "image_id", "kind", "context_id", "at", "actor", "note")}
+                for e in events if e["event_id"] not in have and e["kind"] in KINDS]
+        self._append(rows)
+        new = 0
+        for b in boards:
+            if _BOARD_ID.match(b["board_id"]) and self.board(b["board_id"]) is None:
+                self._write_board(b)
+                new += 1
+        return len(rows) + new
 
     def excluded(self, context: str, what: str = "rejected") -> dict[str, int | None]:
         """{image_id: size} to leave out. The last of used/rejected wins, so marking a rejected image
@@ -147,12 +163,15 @@ class Feedback:
                  "image_ids": ids, "why_notes": {i["image_id"]: i["why"] for i in images if i.get("why")},
                  "files": {i["image_id"]: {"path": i.get("path"), "size": i.get("size")} for i in images},
                  "created_at": _now(), "actor": actor}
+        self._write_board(board)
+        return board
+
+    def _write_board(self, board: dict) -> None:
         self.boards.mkdir(parents=True, exist_ok=True)
         path = self.boards / f"{board['board_id']}.json"
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(board, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, path)
-        return board
 
     def board(self, board_id: str) -> dict | None:
         if not _BOARD_ID.match(board_id or ""):
