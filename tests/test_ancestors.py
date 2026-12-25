@@ -93,3 +93,15 @@ def test_bad_seeds(client, imgs):  # noqa: F811
                        ({"image_b64": base64.b64encode(b"not an image").decode()}, 400)):
         r = client.post("/api/ancestors", json=body)
         assert r.status_code == code, (body, r.text)
+
+
+def test_an_id_the_records_know_is_found_without_reading_the_library(client, imgs):  # noqa: F811
+    from muser import feedback, service
+    from muser.records import write_records
+    client.idx.add_images(DEFAULT_MODEL, _Shade(), imgs)
+    write_records(imgs, DEFAULT_MODEL, service.MUSER_HOME / "records.jsonl", root=service.MUSER_HOME)
+    last = feedback.identify(client.idx.paths(DEFAULT_MODEL)[-1])
+    feedback._hashed.cache_clear()
+    r = client.get("/api/record", params={"image_id": last["image_id"]})
+    assert r.status_code == 200 and r.json()["image_id"] == last["image_id"]
+    assert feedback._hashed.cache_info().misses == 1

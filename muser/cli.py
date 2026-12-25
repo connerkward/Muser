@@ -689,9 +689,9 @@ def export_replica_cmd(
     typer.echo(f"exported={s['exported']} excluded={s['excluded']} invalid={s['invalid']} unchanged={s['unchanged']}")
     if vectors:
         from muser.index import MuserIndex
-        from muser.records import replica_vectors
+        from muser.records import Known, replica_vectors
         idx = MuserIndex()
-        text, missing = replica_vectors(Path(out).read_text(), idx.vectors_for(model, idx.paths(model)))
+        text, missing = replica_vectors(Path(out).read_text(), idx.vectors_for(model, idx.paths(model)), Known())
         Path(vectors).write_text(text)
         typer.echo(f"vectors={len(text.splitlines())} without_vector={missing}")
 

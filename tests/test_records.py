@@ -2,7 +2,8 @@ import json
 
 from PIL import Image
 
-from muser.imagerecord import append_why, validate
+from muser import records
+from muser.imagerecord import append_why, content_hash, file_image_id, validate
 from muser.records import build_records, replica_vectors, write_records
 from muser.replica import build_replica, load_records
 
@@ -63,3 +64,19 @@ def test_vector_skipped_when_path_now_holds_other_bytes(tmp_path):
     recs, _ = build_records([a], "m", root=tmp_path)
     _img(tmp_path / "a.png", "yellow")
     assert replica_vectors(build_replica(recs)[0], {a: [1.0]}) == ("", 1)
+
+
+def test_unchanged_files_are_not_read_again(tmp_path, monkeypatch):
+    a, b = _img(tmp_path / "a.png", "red"), _img(tmp_path / "b.png", "blue")
+    out = tmp_path / "records.jsonl"
+    write_records([a, b], "m", out, root=tmp_path)
+    first, read = out.read_text(), []
+    monkeypatch.setattr(records, "content_hash", lambda data: read.append(1) or content_hash(data))
+    write_records([a, b], "m", out, root=tmp_path)
+    assert read == [] and out.read_text() == first
+    _img(tmp_path / "b.png", "green")
+    write_records([a, b], "m", out, root=tmp_path)
+    known = records.Known(tmp_path)
+    assert len(read) == 1 and known.paths_of(file_image_id(b)) == [b]
+    known.file.write_text("{torn")                       # only a cache: it is made again
+    assert records.Known(tmp_path).entries == {}

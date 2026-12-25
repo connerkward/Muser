@@ -11,7 +11,7 @@ from muser.imagerecord import validate
 
 
 def _says(monkeypatch, *urls, raw=None):
-    monkeypatch.setattr(S, "_attribute", lambda path: raw if raw is not None else plistlib.dumps(list(urls), fmt=plistlib.FMT_BINARY))
+    monkeypatch.setattr(S, "_attribute", lambda path, name=S.ATTR: raw if raw is not None else plistlib.dumps(list(urls), fmt=plistlib.FMT_BINARY))
 
 
 def test_page_first_then_the_pictures_own_address(monkeypatch):
@@ -55,3 +55,16 @@ def test_the_real_attribute(tmp_path):
     data = plistlib.dumps(["https://a.example/a.png", "https://a.example/page"], fmt=plistlib.FMT_BINARY)
     subprocess.run(["xattr", "-wx", S.ATTR, data.hex(), str(p)], check=True)
     assert S.source(str(p))["source_url"] == "https://a.example/page"
+
+
+def test_the_id_in_google_drive(monkeypatch, tmp_path):
+    p, says = str(tmp_path / "a.png"), {S.DRIVE: b"1AbC_dEfGhIjKlMnOpQrStUv-Wx\0"}
+    Image.new("RGB", (8, 6), "red").save(p)
+    monkeypatch.setattr(S, "_attribute", lambda path, name=S.ATTR: says.get(name))
+    (rec,), _ = records.build_records([p], "m", root=tmp_path)
+    assert rec["drive_file_id"] == "1AbC_dEfGhIjKlMnOpQrStUv-Wx" and rec["provenance"]["drive_file_id"] == "harvested" and validate(rec) == []
+    for no in (b"local-123456789012345678901234", b"short", b"\xff\xfe", b"", None):
+        says[S.DRIVE] = no
+        assert S.drive_id(p) is None, no
+    (again,), _ = records.build_records([p], "m", previous=[rec], root=tmp_path)
+    assert again == rec

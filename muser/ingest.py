@@ -12,15 +12,18 @@ This only ever adds to the index and never touches a file in the folder.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .ancestors import PRIVATE
 from .feedback import identify
+from .imagerecord import image_id
 from .paths import MUSER_HOME
 
 EVERY = 30          # seconds between looks (longer when a look itself takes long)
@@ -57,6 +60,32 @@ def look(folder: str, exts: set[str]) -> dict[str, tuple[int, int]]:
     return out
 
 
+def watched(root: Path = MUSER_HOME) -> dict[str, dict]:
+    """{folder: {since, backlog}}"""
+    try:
+        return json.loads((Path(root) / "watch.json").read_text(encoding="utf-8"))["folders"]
+    except FileNotFoundError:
+        return {}
+
+
+def save_image(folder: str, data: bytes) -> str:
+    """Put the bytes of an image into the folder, once. ValueError if they are not an image."""
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            ext = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}[im.format]
+            im.verify()
+    except Exception:
+        raise ValueError("not a JPEG, PNG, WebP or GIF image") from None
+    path = os.path.join(folder, f"{time.strftime('%Y-%m-%d')}-{image_id(data)[4:16]}{ext}")
+    if not os.path.exists(path):
+        tmp = os.path.join(folder, f".{uuid.uuid4().hex}.tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    return path
+
+
 class Whys:
     """whys.jsonl: {image_id, text, at, provenance, path, size}, one line each."""
 
@@ -78,7 +107,7 @@ class Whys:
                 continue                           # a torn line stays in the file
         return out
 
-    def add(self, image: dict, text: str, provenance: str = "conner") -> bool:
+    def add(self, image: dict, text: str, provenance: str = "conner", at: str | None = None) -> bool:
         """Remember why. False when exactly that was said about this image before."""
         text = " ".join(text.split())
         if not text:
@@ -86,8 +115,8 @@ class Whys:
         with self._lock:
             if any(w["text"] == text for w in self.all().get(image["image_id"], [])):
                 return False
-            row = {"image_id": image["image_id"], "text": text, "at": _now(), "provenance": provenance,
-                   "path": image["path"], "size": image["size"]}
+            row = {"image_id": image["image_id"], "text": text, "at": at or _now(), "provenance": provenance,
+                   "path": image.get("path"), "size": image.get("size")}
             self.file.parent.mkdir(parents=True, exist_ok=True)
             with open(self.file, "ab+") as f:
                 if f.tell():
@@ -134,10 +163,7 @@ class Ingest:
 
     # ---- which folders -----------------------------------------------------
     def folders(self) -> dict[str, dict]:
-        try:
-            return json.loads(self.file.read_text(encoding="utf-8"))["folders"]
-        except FileNotFoundError:
-            return {}
+        return watched(self.file.parent)
 
     def _save(self, folders: dict) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)

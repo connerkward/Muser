@@ -17,7 +17,6 @@ import subprocess
 import threading
 import time
 import urllib.parse
-import uuid
 from pathlib import Path
 from .paths import MUSER_HOME
 
@@ -30,7 +29,7 @@ from pydantic import BaseModel
 from . import ancestors, card
 from .source import source as _source
 from .index import IMAGE_EXTS, MetaFilter, MuserIndex, spellings as _spellings, uid_for
-from .ingest import Ingest
+from .ingest import Ingest, save_image
 from .registry import DEFAULT_MODEL, load_model, model_names
 
 WEB = Path(__file__).resolve().parent / "web" / "app.html"
@@ -2112,22 +2111,10 @@ def create_app(model: str = DEFAULT_MODEL):
             folders = [f for f in _ingest.folders() if os.path.isdir(f)]
             if not folders:
                 raise HTTPException(409, "no folder is watched, so there is nowhere to save it: muser watch <folder>")
-            from PIL import Image
-
-            from .imagerecord import image_id
             try:
-                data = base64.b64decode(req.image_b64.split(",", 1)[-1], validate=True)
-                with Image.open(io.BytesIO(data)) as im:
-                    ext = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}[im.format]
-                    im.verify()
-            except Exception:
+                path = save_image(folders[0], base64.b64decode(req.image_b64.split(",", 1)[-1], validate=True))
+            except ValueError:
                 raise HTTPException(400, "image_b64 is not a JPEG, PNG, WebP or GIF image")
-            path = os.path.join(folders[0], f"{time.strftime('%Y-%m-%d')}-{image_id(data)[4:16]}{ext}")
-            if not os.path.exists(path):
-                tmp = os.path.join(folders[0], f".{uuid.uuid4().hex}.tmp")
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, path)
         found = _identify(path)
         if req.why:
             _ingest.whys.add(found, req.why, "conner" if req.actor == "conner" else "agent")
@@ -2140,9 +2127,10 @@ def create_app(model: str = DEFAULT_MODEL):
 
     # ---- Seed to ancestors (CEN-74, muser/ancestors.py) ----------------------
     def _find_image(image_id: str) -> str | None:
-        """Path of a stored image. Ids are hashes of the bytes, so one no event mentions means reading files."""
+        """Path of a stored image. Ids are hashes of the bytes: one that neither an event nor `muser records` knows means reading files."""
+        from .records import Known
         hints = [e["path"] for e in _feedback.events() if e["image_id"] == image_id and e.get("path")]
-        for p in [*reversed(hints), *state.index.paths(state.model_name)]:
+        for p in [*reversed(hints), *Known(MUSER_HOME).paths_of(image_id), *state.index.paths(state.model_name)]:
             try:
                 if _identify(p)["image_id"] == image_id:
                     return p

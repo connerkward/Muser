@@ -9,10 +9,12 @@ from __future__ import annotations
 import ctypes
 import os
 import plistlib
+import re
 import sys
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 ATTR = "com.apple.metadata:kMDItemWhereFroms"
+DRIVE = "com.google.drivefs.item-id#S"      # written by Google Drive for Desktop on the files it holds
 # parts of an address that let whoever has it in, or say who the user is: never kept
 _SECRET = ("token", "sig", "key", "auth", "secret", "passw", "session", "credential", "expires", "email", "code", "x-amz", "x-goog", "policy")
 _SITES = {"pinimg.com": "pinterest", "pinterest": "pinterest", "twimg.com": "x", "twitter.com": "x", "x.com": "x", "cdninstagram.com": "instagram",
@@ -68,3 +70,12 @@ def source(path: str) -> dict:
         return {}
     out = {"source_url": page or image, "platform": site(page or image)}
     return {**out, "source_image_url": image} if image and page else out
+
+
+def drive_id(path: str) -> str | None:
+    """The file's id in Google Drive, or None: not in Drive, not uploaded yet ("local-..."), or not on macOS."""
+    try:
+        said = (_attribute(path, DRIVE) or b"").decode("ascii").strip("\0 \n")
+    except Exception:
+        return None
+    return said if re.fullmatch(r"[\w-]{20,}", said) and not said.startswith("local") else None
