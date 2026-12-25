@@ -150,7 +150,14 @@ class MuserIndex:
 
     def _open(self, model: str):
         name = self._table(model)
-        return self.db.open_table(name) if name in self.db.table_names() else None
+        if name not in self.db.table_names():
+            return None
+        try:
+            return self.db.open_table(name)
+        except ValueError as e:
+            if "was not found" in str(e):       # listed, but another thread is still writing its first rows: not there yet
+                return None
+            raise
 
     def count(self, model: str) -> int:
         t = self._open(model)

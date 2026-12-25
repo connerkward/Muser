@@ -92,3 +92,10 @@ def test_errors_are_said_plainly(live, monkeypatch):
 def test_a_result_that_was_already_cleared_is_not_an_error():
     assert indexjob.follow(lambda: {"task": None}, "/a") is None
     assert indexjob.follow(lambda: {"task": {"kind": "indexing", "folder": "/b"}}, "/a") is None
+
+
+def test_a_table_that_is_still_being_made_is_not_there_yet(tmp_path):
+    from muser.index import MuserIndex
+    idx = MuserIndex(tmp_path / "db")
+    (tmp_path / "db" / "img__m.lance").mkdir()                             # what a reader sees before the first write is done
+    assert "img__m" in idx.db.table_names() and idx.count("m") == 0 and idx.sizes("m") == {}
