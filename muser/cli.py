@@ -696,27 +696,53 @@ def export_replica_cmd(
         typer.echo(f"vectors={len(text.splitlines())} without_vector={missing}")
 
 
-@app.command("sync-hosted")
-def sync_hosted_cmd(
-    replica: str = typer.Argument(..., help="Replica JSONL from export-replica"),
-    vectors: str = typer.Option(..., "--vectors", help="Its vectors (JSONL, same command)"),
-    url: str = typer.Option(..., "--to", envvar="MUSER_HOSTED_URL", help="https://... of the hosted copy"),
-    most: int = typer.Option(None, "--most", help="At most this many images (default: what the free tier holds)"),
-    allow_shrink: bool = typer.Option(False, "--allow-shrink", help="Also when over half of the hosted images would go"),
-):
-    """Make the hosted copy equal to this library and fetch the feedback given there (CEN-76). Token: MUSER_HOSTED_TOKEN."""
-    from muser.hosted import Hosted, HostedError, sync
-    from muser.index import MuserIndex
-    token = os.environ.get("MUSER_HOSTED_TOKEN")
+def _to_hosted(url: str | None, work) -> None:
+    """Run work(hosted copy) and say what it did. The address and the token may also stand in central/.env."""
+    from muser.caption import _load_env_file
+    from muser.hosted import Hosted, HostedError
+    _load_env_file()
+    url, token = url or os.environ.get("MUSER_HOSTED_URL"), os.environ.get("MUSER_HOSTED_TOKEN")
+    if not url:
+        raise typer.BadParameter("give --to, or set MUSER_HOSTED_URL")
     if not token:
         raise typer.BadParameter("set MUSER_HOSTED_TOKEN to the push token")
     try:
-        s = sync(Hosted(url, token), replica, vectors, version=MuserIndex().version, most=most, allow_shrink=allow_shrink,
-                 embed=lambda name, phrases: load_model(name).embed_queries(phrases))   # the model is loaded only if a phrase waits
+        s = work(Hosted(url, token))
     except HostedError as e:
         typer.echo(f"stopped: {e}", err=True)
         raise typer.Exit(1)
     typer.echo(" ".join(f"{k}={v}" for k, v in s.items()))
+    if s.get("captures_left"):
+        typer.echo("images given there still wait: no folder is watched here to save them in (muser watch <folder>)", err=True)
+
+
+_TO = typer.Option(None, "--to", help="https://... of the hosted copy (default: MUSER_HOSTED_URL)")
+_MOST = typer.Option(None, "--most", help="At most this many images (default: what the free tier holds)")
+_SHRINK = typer.Option(False, "--allow-shrink", help="Also when over half of the hosted images would go")
+
+
+def _embed(name, phrases):         # the model is loaded only if a phrase waits
+    return load_model(name).embed_queries(phrases)
+
+
+@app.command("sync-hosted")
+def sync_hosted_cmd(
+    replica: str = typer.Argument(..., help="Replica JSONL from export-replica"),
+    vectors: str = typer.Option(..., "--vectors", help="Its vectors (JSONL, same command)"),
+    url: str = _TO, most: int = _MOST, allow_shrink: bool = _SHRINK,
+):
+    """Make the hosted copy equal to this library and fetch the feedback given there (CEN-76). Token: MUSER_HOSTED_TOKEN."""
+    from muser.hosted import sync
+    from muser.index import MuserIndex
+    _to_hosted(url, lambda h: sync(h, replica, vectors, version=MuserIndex().version, most=most, allow_shrink=allow_shrink, embed=_embed))
+
+
+@app.command("publish")
+def publish_cmd(model: str = typer.Option(DEFAULT_MODEL, "--model", "-m"), url: str = _TO, most: int = _MOST, allow_shrink: bool = _SHRINK):
+    """Records, export and sync in one go, and take in what was given to the hosted copy (CEN-75, CEN-78). Made to run by itself."""
+    from muser.hosted import publish
+    from muser.index import MuserIndex
+    _to_hosted(url, lambda h: publish(h, MuserIndex(), model, most=most, allow_shrink=allow_shrink, embed=_embed))
 
 
 if __name__ == "__main__":

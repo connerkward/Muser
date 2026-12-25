@@ -92,7 +92,7 @@ See `REQUIREMENTS.md` for scope/decisions.
 - `muser/records.py` + `muser/imagerecord.py` + `muser/card.py` — **one record per image** (CEN-79; producer for the
   hosted replica, CEN-78). `muser records --out R` / `GET /api/record` / MCP `image_record`: ids, path history, every
   why, boards, use history, camera date, and derived scores, with `provenance` saying where a field comes from. A
-  rebuild refreshes derived fields and never changes an earlier why. `muser export-replica R --out X --vectors V` leaves
+  rebuild reads only changed files (`image_ids.json`, a cache that also finds an image by its id), refreshes derived fields and never changes an earlier why. `muser export-replica R --out X --vectors V` leaves
   out any content that was ever under `proj-securestore`. `card.py` = the short form on each `/api/ancestors` result
   (why, from, why now, strongest tie); without a why it says `inference: …`, never a made-up why.
 - `muser/ocr.py` — **text inside images** (CEN-79): macOS Vision, or `tesseract`; `~/.muser/ocr.json`. New saves are read by themselves, the whole library only
@@ -100,9 +100,9 @@ See `REQUIREMENTS.md` for scope/decisions.
 - **The image page's "why"** (CEN-79, `app.html` `whyHtml`): notes, source, boards and use from `/api/image-detail`; a typed note goes to `/api/capture`
   as Conner's own words and only ever adds. **Boards** tab (`openBoards`, `#/boards/<id>`): saved boards, read-only.
 - `muser/source.py` — **where a file was downloaded from** (CEN-79): macOS's `kMDItemWhereFroms`, cleaned of logins and keys, into the record
-  (`source_url`, `source_image_url`, `platform`; `harvested`) and the card. Files that lost the attribute keep what an earlier `muser records` read.
+  (`source_url`, `source_image_url`, `platform`, and `drive_file_id` from Google Drive's own attribute; `harvested`) and the card. Files that lost the attribute keep what an earlier `muser records` read.
 - `hosted/` + `muser/hosted.py` — **the hosted copy** (CEN-76, not deployed): Cloudflare Worker (plain JS, D1 + Vectorize; agents reach it through the llm-wiki MCP as `muser_*` tools, only the Mac has a token)
-  that answers `find_ancestors` without the Mac; `muser sync-hosted X --vectors V --to URL` fetches the feedback given there, then sends what changed. It also makes the vectors of phrases asked there, so
+  that answers `find_ancestors` without the Mac; `muser publish` (records, export and `sync-hosted` in one go, made for launchd) first takes in the feedback, images and whys given there (`captures`, CEN-75), then sends what changed. It also makes the vectors of phrases asked there, so
   a repeated phrase is searched by meaning with the Mac off (CEN-72). No path,
   no original and nothing from `proj-securestore` leaves the Mac. A change to `ancestors.pick` or `Feedback.excluded` belongs in `hosted/src/core.js` too.
   `cd hosted && npm test`; `hosted/README.md`.

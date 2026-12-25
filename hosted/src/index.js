@@ -2,7 +2,7 @@
 //   default  the public address: thumbnails by signed link, everything else with a token of TOKENS (the Mac pushes through here)
 //   wiki     the llm-wiki Worker, through a service binding with entrypoint = "wiki". Not reachable from the internet, so it needs no token:
 //            the wiki has already decided who may ask (CEN-76; Conner 2026-12-24: agents search Muser through the llm-wiki MCP)
-import { caller, findAncestors, listBoards, openBoard, push, recordFeedback, refuse, Refused, saveBoard, status, thumb } from './core.js';
+import { caller, capture, findAncestors, listBoards, openBoard, push, recordFeedback, refuse, Refused, saveBoard, status, thumb } from './core.js';
 import { mcp } from './mcp.js';
 
 const body = request => request.json().catch(() => refuse(400, 'not JSON'));
@@ -23,12 +23,14 @@ export default {
     const who = await caller(request, env);
     if (path.startsWith('/push/')) {
       if (who.role !== 'push') refuse(403, 'this token may search, not push');
-      return Response.json(await push(env, url, request, path.slice(6)));
+      const r = await push(env, url, request, path.slice(6));
+      return r instanceof Response ? r : Response.json(r);
     }
     const post = request.method === 'POST' ? await body(request) : null;
     if (path === '/mcp') return post ? await mcp(env, url.origin, { name: who.name, write: true }, post) : new Response(null, { status: 405 });
     if (path === '/api/ancestors' && post) return Response.json(await findAncestors(env, url.origin, post));
     if (path === '/api/feedback' && post) return Response.json(await recordFeedback(env, who.name, post));
+    if (path === '/api/capture' && post) return Response.json(await capture(env, who.name, post));
     if (path === '/api/boards') return Response.json(post ? await saveBoard(env, who.name, post) : { boards: await listBoards(env, url.searchParams.get('context')) });
     if (path.startsWith('/api/boards/') && !post) return Response.json(await openBoard(env, path.slice(12)));
     if (path === '/api/status' && !post) return Response.json(await status(env));

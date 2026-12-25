@@ -19,4 +19,9 @@ CREATE TABLE IF NOT EXISTS boards (
 -- phrases asked here: without a vector until the Mac's next sync makes one (CEN-72), from then on searched by meaning
 CREATE TABLE IF NOT EXISTS phrases (phrase TEXT PRIMARY KEY, asked_at TEXT NOT NULL, vector BLOB);
 CREATE INDEX IF NOT EXISTS phrases_open ON phrases (asked_at) WHERE vector IS NULL;
+-- images and whys given here, waiting for the Mac (CEN-75). An image leaves this table as soon as the Mac says it has it (meta 'took' = up to which seq)
+CREATE TABLE IF NOT EXISTS captures (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, image_id TEXT NOT NULL, why TEXT, provenance TEXT NOT NULL, at TEXT NOT NULL, actor TEXT, image BLOB
+);
+CREATE INDEX IF NOT EXISTS captures_image ON captures (image_id);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

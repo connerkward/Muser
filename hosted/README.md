@@ -17,7 +17,7 @@ Fewer than asked with `pool_exhausted: true`: Vectorize gives at most 100 neighb
 Per image: id, thumbnail of 320 px, vector, notes, caption, scores, date, the web address it was saved from (without keys or logins), the *name* of its folder, Drive id if known. Never a full path, never an original, nothing
 that was ever under `proj-securestore`. By default the 6,510 images the free tier holds (5M numbers / 768): first those with a note, a board or a use, then the newest.
 The phrases asked here are kept too, with their vectors.
-The copy can be deleted and filled again (phrases then start from nothing). Only feedback, boards and phrases are born there; every sync fetches feedback and boards first.
+The copy can be deleted and filled again (phrases then start from nothing). Only feedback, boards, captures and phrases are born there; every publish fetches them first.
 
 Free tier, measured with 6,510 images on a local D1: first fill about 20,000 rows written plus one per thumbnail (100,000 a day are free), a sync without changes 6 written and 13,000 read,
 one answer about 220 read (a phrase 16,000; 5 million a day are free).
@@ -26,7 +26,7 @@ one answer about 220 read (a phrase 16,000; 5 million a day are free).
 
 $0 while it fits Cloudflare's free plan, and on that plan nothing can be billed: past a limit it refuses instead (limits read 2026-12-24). The thumbnails are rows in the D1 database `muser`
 (table `thumbs`), nowhere else. At the 200,000-byte ceiling per thumbnail 6,510 of them would be 1.3 GB, over the 500 MB a free database holds; 22 repo screenshots made
-the same way were 6 KB on average and 15 KB at most, which is 40 to 100 MB. Photographs are likely larger: `muser sync-hosted` on the real library gives the true number. On the paid
+the same way were 6 KB on average and 15 KB at most, which is 40 to 100 MB. Photographs are likely larger: the first `muser publish` on the real library gives the true number. On the paid
 plan storage above the 5 GB included for the whole account is $0.75 per GB a month.
 
 ## Put it online (once, needs the Cloudflare login)
@@ -55,21 +55,41 @@ npx wrangler deploy
 
 ## Fill it, and keep it filled (on the Mac)
 
+Put the address and the push token into `central/.env` as `MUSER_HOSTED_URL` and `MUSER_HOSTED_TOKEN`. Then:
+
 ```bash
-muser records --out ~/.muser/records.jsonl && muser export-replica ~/.muser/records.jsonl --out ~/.muser/replica.jsonl --vectors ~/.muser/replica-vectors.jsonl
+muser publish
+```
+It takes in what was given to the hosted copy (feedback, boards, images, whys), renews the records and sends what changed. It goes on where it stopped, and refuses to delete over
+half of the copy without `--allow-shrink`. The first run reads every image once; later ones only those that changed. The three steps also exist alone: `muser records`, `muser export-replica`, `muser sync-hosted`.
+
+So that nobody has to think of it, let launchd run it every six hours. Save this as `~/Library/LaunchAgents/com.muser.publish.plist` with the real path of `muser` in it:
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.muser.publish</string>
+  <key>ProgramArguments</key><array><string>/PATH/TO/Muser/.venv/bin/muser</string><string>publish</string></array>
+  <key>StartInterval</key><integer>21600</integer>
+  <key>StandardOutPath</key><string>/tmp/muser-publish.log</string>
+  <key>StandardErrorPath</key><string>/tmp/muser-publish.log</string>
+</dict></plist>
 ```
 ```bash
-MUSER_HOSTED_TOKEN=... muser sync-hosted ~/.muser/replica.jsonl --vectors ~/.muser/replica-vectors.jsonl --to https://muser-hosted.<account>.workers.dev
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.muser.publish.plist
 ```
-It sends only what changed, goes on where it stopped, and refuses to delete over half of the copy without `--allow-shrink`.
+
+**A new image given to the hosted copy** (`save_image`, at most 1.99 MB, a limit of D1) waits there. The next `muser publish` puts it into the first watched folder (`muser watch <folder>`; without
+one it keeps waiting, and publish says so), the running service indexes it within about a minute, and the publish after that makes it findable here. A why for an image that is already here shows at once.
+Publish once before deleting the copy: until then what was given to it exists only there. `captures_waiting` in the status counts it.
 
 ## Use it
 
-- Agents: through the llm-wiki MCP, as `muser_find_ancestors`, `muser_record_feedback`, `muser_save_board`, `muser_open_board`, `muser_list_boards`, `muser_index_info` (Conner, 2026-12-24).
+- Agents: through the llm-wiki MCP, as `muser_find_ancestors`, `muser_save_image`, `muser_record_feedback`, `muser_save_board`, `muser_open_board`, `muser_list_boards`, `muser_index_info` (Conner, 2026-12-24).
   The wiki Worker calls the `wiki` entrypoint here over a service binding, which nothing on the internet can reach, and decides itself who may ask: only a connection that may read every wiki project.
   To turn it on, deploy this Worker, then set `MUSER_URL` and the `MUSER` binding in central-wiki-v2 `wrangler.production.toml` and deploy that one.
 - MCP without the wiki: `https://.../mcp`, header `Authorization: Bearer <token>`, the same tools without `muser_`. For the Mac or a test; add a `read` entry to `TOKENS` if ever needed.
-- HTTP: `POST /api/ancestors` (`image_id` | `image_b64` | `text`, `k`, `context`, `exclude`, `max_junk`, `min_aesthetic`, `allow_nsfw`), `POST /api/feedback`, `GET|POST /api/boards`, `GET /api/boards/<id>`, `GET /api/status`.
+- HTTP: `POST /api/ancestors` (`image_id` | `image_b64` | `text`, `k`, `context`, `exclude`, `max_junk`, `min_aesthetic`, `allow_nsfw`), `POST /api/capture` (`image_b64` | `image_id`, `why`, `why_by`), `POST /api/feedback`, `GET|POST /api/boards`, `GET /api/boards/<id>`, `GET /api/status`.
 - Thumbnail links work without a token, for one day.
 
 ## Another model

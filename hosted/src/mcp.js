@@ -1,6 +1,6 @@
 // The same search over MCP (Streamable HTTP, no session): agents reach it through the llm-wiki MCP (index.js `wiki`),
 // which puts muser_ before each name; without it the names are those of the Mac's own server. `reads`: also for a caller that may not write.
-import { findAncestors, listBoards, openBoard, recordFeedback, Refused, saveBoard, status } from './core.js';
+import { capture, findAncestors, listBoards, openBoard, recordFeedback, Refused, saveBoard, status } from './core.js';
 
 const str = description => ({ type: 'string', description }), CONTEXT = str('The project or session this is for, e.g. "tea house poster"');
 const TOOLS = [
@@ -14,6 +14,10 @@ const TOOLS = [
       if (who.write && a.context?.trim() && r.results.length) await recordFeedback(env, who.name, { context: a.context, kind: 'seen', image_ids: r.results.map(x => x.image_id) });
       return r;
     }, pictures: r => r.results.map(x => x.image_id) },
+  { name: 'save_image', description: "Keep an image for the user's library with one line on why, or add a why to an image that is here (image_id). A new image waits for the Mac and can be found after its next syncs; `status` says which. At most 1.9 MB.",
+    inputSchema: { type: 'object', properties: { image_b64: str('A new image, base64: JPEG, PNG, WebP or GIF'), image_id: str('An image already here (img_...)'), why: str('One line on what it is kept for'),
+      why_by: { type: 'string', enum: ['conner', 'agent'], default: 'agent', description: "conner only for Conner's own words, verbatim" } } },
+    run: (env, _, who, a) => capture(env, who.name, a) },
   { name: 'record_feedback', description: 'Remember that images were used or rejected in a project; later searches with that context leave out the rejected ones.',
     inputSchema: { type: 'object', required: ['context', 'kind', 'image_ids'], properties: { context: CONTEXT, kind: { type: 'string', enum: ['seen', 'used', 'rejected'] }, image_ids: { type: 'array', items: { type: 'string' } }, note: str('Why') } },
     run: (env, _, who, a) => recordFeedback(env, who.name, a) },

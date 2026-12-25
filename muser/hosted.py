@@ -1,7 +1,7 @@
 """The Mac's side of the hosted copy (CEN-76): send what changed, take away what is gone, fetch the feedback given there. Stdlib + PIL.
 
-The library here stays the source of truth. The hosted copy (hosted/) can be deleted and filled again by the same command; only feedback and
-boards are born there, and they are fetched first, before anything is sent.
+The library here stays the source of truth. The hosted copy (hosted/) can be deleted and filled again by the same command; only feedback,
+boards and captures (a new image, or a why) are born there, and they are fetched first, before anything is sent.
 
 What leaves the Mac: the image's id, a 320 px thumbnail, its vector, his notes, the caption, scores, date, the web address it was saved from and the NAME of its folder. Never a full
 path, never an original, and nothing that was ever under proj-securestore (``build_replica`` checks that here once more).
@@ -20,7 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from muser.feedback import Feedback
-from muser.imagerecord import file_image_id
+from muser.imagerecord import file_image_id, image_id
+from muser.ingest import Whys, save_image, watched
 from muser.paths import MUSER_HOME
 from muser.replica import build_replica, load_records
 
@@ -38,14 +39,15 @@ class Hosted:
         if not self.url.startswith("https://") and not self.url.startswith(("http://127.0.0.1", "http://localhost")):
             raise HostedError("the hosted copy is only talked to over https")
 
-    def call(self, method: str, path: str, body=None) -> dict:
+    def call(self, method: str, path: str, body=None, raw: bool = False):
+        """The JSON answer, or with `raw` its bytes."""
         data = body if isinstance(body, (bytes, type(None))) else json.dumps(body, ensure_ascii=False).encode()
         for n in range(1, self.tries + 1):
             req = urllib.request.Request(self.url + path, data=data, method=method, headers={
                 "authorization": f"Bearer {self.token}", "content-type": "application/json", "user-agent": "muser"})
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
-                    return json.load(r)
+                    return r.read() if raw else json.load(r)
             except urllib.error.HTTPError as e:
                 said = e.read().decode(errors="replace")[:300]
                 if e.code < 500 and e.code != 429 or n == self.tries:
@@ -128,6 +130,53 @@ def fetch(hosted: Hosted, copy: str, root: Path = MUSER_HOME) -> int:
         new += fb.adopt(box["events"], boards)
         at = {**at, "event": max([at["event"], *(e["seq"] for e in box["events"])]), "board": max([at["board"], *(b["seq"] for b in box["boards"])])}
         _keep_place(root, copy, event=at["event"], board=at["board"])
+
+
+def take_captures(hosted: Hosted, root: Path = MUSER_HOME) -> dict:
+    """Take in the images and whys given to the hosted copy. An image goes into the first watched folder, where the service finds it
+    (muser/ingest.py); without such a folder it stays there and is counted in `captures_left`. In order, and each one is let go there
+    only after it is safe here, so a run that stops halfway loses and doubles nothing."""
+    from muser.records import Known
+    whys, known = Whys(root), Known(root)
+    folder = next((f for f in watched(root) if Path(f).is_dir()), None)
+    taken, broken = 0, []
+    while waiting := hosted.call("GET", "/push/captures")["captures"]:
+        for c in waiting:
+            image = {"image_id": c["image_id"], "path": None, "size": None}
+            if c["has_image"] and not any(Path(p).is_file() for p in known.paths_of(c["image_id"])):
+                if folder is None:
+                    return {"captures": taken, "captures_left": hosted.call("GET", "/api/status")["captures_waiting"], "captures_broken": broken}
+                data = hosted.call("GET", f"/push/capture/{c['seq']}", raw=True)
+                try:
+                    if image_id(data) != c["image_id"]:
+                        raise ValueError("other bytes than were announced")
+                    path = save_image(folder, data)
+                    image.update(path=path, size=len(data))
+                except ValueError:                         # it will never be an image; it must not hold up the rest
+                    broken.append(c["image_id"])
+            if c["why"]:
+                whys.add(image, c["why"], c["provenance"], c["at"])
+            hosted.call("POST", "/push/took", {"seq": c["seq"]})
+            taken += 1
+    return {"captures": taken, "captures_left": 0, "captures_broken": broken}
+
+
+def publish(hosted: Hosted, index, model: str, *, root: Path = MUSER_HOME, **kw) -> dict:
+    """Everything between this library and the hosted copy in one go: take in what was given there, renew the records, send what changed.
+    What it writes stays in `root`: records.jsonl (keep it), replica.jsonl and replica-vectors.jsonl (made again each time)."""
+    from muser.records import Known, replica_vectors, write_records
+    from muser.replica import export_replica
+    root = Path(root)
+    copy = hosted.call("GET", "/push/state?after=~")["copy"]
+    fetched = fetch(hosted, copy, root) if copy else 0
+    took = take_captures(hosted, root)
+    paths = index.paths(model)
+    write_records(paths, model, root / "records.jsonl", root)
+    export_replica(root / "records.jsonl", root / "replica.jsonl")
+    text, _ = replica_vectors((root / "replica.jsonl").read_text(), index.vectors_for(model, paths), Known(root))
+    (root / "replica-vectors.jsonl").write_text(text)
+    s = sync(hosted, root / "replica.jsonl", root / "replica-vectors.jsonl", version=index.version, root=root, **kw)
+    return {**s, "feedback_fetched": s["feedback_fetched"] + fetched, **took}
 
 
 def sync(hosted: Hosted, replica, vectors, *, version=lambda model: None, most: int | None = None, allow_shrink: bool = False,

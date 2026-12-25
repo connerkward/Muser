@@ -1,4 +1,5 @@
 """The hosted copy end to end (CEN-76): this side's sync against the real Worker code on stand-ins for D1 and Vectorize."""
+import base64
 import hashlib
 import json
 import os
@@ -160,3 +161,84 @@ def test_row_has_no_path_and_its_digest_follows_the_content(library):
     a = H.row(recs[3])
     assert "secret-parent" not in json.dumps(a) and a["folder"] == "ideas" and a["day"] == "2026-12-04"
     assert H.row({**recs[3], "caption": "a roof"})["digest"] != a["digest"] == H.row(json.loads(json.dumps(recs[3])))["digest"]
+
+
+class _Index:
+    """The three things publish asks of the index, over a folder: a picture's vector follows from its red."""
+    def __init__(self, folder):
+        self.folder = folder
+
+    def paths(self, model):
+        return sorted(map(str, self.folder.iterdir()))
+
+    def vectors_for(self, model, paths):
+        return {p: [1.0, Image.open(p).convert("RGB").getpixel((0, 0))[0] / 200, 0.5] for p in paths}
+
+    def version(self, model):
+        return 7
+
+
+@needs_node
+def test_publish_takes_in_what_was_given_there_and_sends_the_rest(worker, tmp_path, monkeypatch):
+    from muser.ingest import Whys
+    monkeypatch.setattr("muser.ingest._now", lambda: "2099-01-01T00:00:00Z")      # a why keeps the time it was given, not that of the sync
+    push, read = worker()
+    home, drop = tmp_path / "home", tmp_path / "drop"
+    drop.mkdir()
+    for n in range(4):
+        Image.new("RGB", (64, 40), (20 * n, 60, 90)).save(drop / f"{n}.png")
+    ids, idx = [identify(p)["image_id"] for p in _Index(drop).paths("m")], _Index(drop)
+    s = H.publish(push, idx, "m", root=home)
+    assert (s["images"], s["new"], s["captures"], s["captures_left"]) == (4, 4, 0, 0)
+
+    new = tmp_path / "new.jpg"
+    Image.new("RGB", (64, 40), (90, 60, 90)).save(new)
+    b64 = lambda data: base64.b64encode(data).decode()
+    given = read.call("POST", "/api/capture", {"image_b64": b64(new.read_bytes()), "why": "that red", "why_by": "conner"})
+    read.call("POST", "/api/capture", {"image_b64": b64(b"\xff\xd8\xff broken")})
+    read.call("POST", "/api/capture", {"image_id": ids[1], "why": "calm"})
+    at = push.call("GET", "/push/captures")["captures"][0]["at"]
+
+    # nowhere to save it: it stays there, and that is said
+    s = H.publish(push, idx, "m", root=home)
+    assert (s["captures"], s["captures_left"]) == (0, 3) and len(list(drop.iterdir())) == 4 and Whys(home).all() == {}
+    (home / "watch.json").write_text(json.dumps({"folders": {str(drop): {"since": "", "backlog": []}}}))
+    s = H.publish(push, idx, "m", root=home)
+    assert (s["captures"], s["captures_left"], len(s["captures_broken"]), s["new"], s["changed"]) == (3, 0, 1, 1, 1)
+    whys = Whys(home).all()
+    assert [(w["text"], w["provenance"], w["at"]) for w in whys[given["image_id"]]] == [("that red", "conner", at)]
+    assert [w["text"] for w in whys[ids[1]]] == ["calm"]
+    (saved,) = [p for p in drop.iterdir() if p.suffix == ".jpg"]
+    assert saved.read_bytes() == new.read_bytes()
+
+    a = read.call("POST", "/api/ancestors", {"image_id": given["image_id"], "k": 9})           # the new image is a seed now
+    assert a["status"] == "ok" and {r["image_id"] for r in a["results"]} == set(ids)
+    assert [[w["text"] for w in r["why"]] for r in a["results"] if r["image_id"] == ids[1]] == [["calm"]]     # once, not twice
+    s = H.publish(push, idx, "m", root=home)
+    assert (s["new"], s["changed"], s["deleted"], s["captures"]) == (0, 0, 0, 0)
+
+
+@needs_node
+def test_a_run_that_stops_halfway_loses_and_doubles_nothing(worker, library, monkeypatch):
+    from muser.ingest import Whys
+    tmp, recs, vecs = library
+    push, read = worker()
+    home, drop = tmp / "home", tmp / "drop"
+    drop.mkdir()
+    H.sync(push, *_write(tmp, recs, vecs), root=home)
+    (home / "watch.json").write_text(json.dumps({"folders": {str(drop): {"since": "", "backlog": []}}}))
+    f = tmp / "n.png"
+    Image.new("RGB", (9, 9), "red").save(f)
+    read.call("POST", "/api/capture", {"image_b64": base64.b64encode(f.read_bytes()).decode(), "why": "one"})
+    call = push.call
+
+    def cut(method, path, *a, **kw):
+        if path == "/push/took":
+            raise H.HostedError("the line went dead")
+        return call(method, path, *a, **kw)
+    monkeypatch.setattr(push, "call", cut)
+    with pytest.raises(H.HostedError):
+        H.take_captures(push, home)
+    monkeypatch.setattr(push, "call", call)
+    assert H.take_captures(push, home) == {"captures": 1, "captures_left": 0, "captures_broken": []}
+    assert len(list(drop.iterdir())) == 1 and sum(map(len, Whys(home).all().values())) == 1

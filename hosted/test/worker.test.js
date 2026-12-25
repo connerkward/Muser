@@ -106,7 +106,7 @@ test('MCP: tools, pictures for the agent, seen in the context, errors as text', 
   const rpc = async (method, params, i = 1) => (await h.call('reads', 'POST', '/mcp', { jsonrpc: '2.0', id: i, method, params })).body;
   assert.equal((await rpc('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'muser-hosted');
   assert.equal((await h.call('reads', 'POST', '/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
-  assert.deepEqual((await rpc('tools/list')).result.tools.map(t => t.name), ['find_ancestors', 'record_feedback', 'save_board', 'open_board', 'list_boards', 'index_info']);
+  assert.deepEqual((await rpc('tools/list')).result.tools.map(t => t.name), ['find_ancestors', 'save_image', 'record_feedback', 'save_board', 'open_board', 'list_boards', 'index_info']);
   const r = (await rpc('tools/call', { name: 'find_ancestors', arguments: { image_id: id(0), context: 'tea', k: 2 } })).result;
   assert.equal(JSON.parse(r.content[0].text).results.length, 2);
   assert.deepEqual(r.content.slice(1), [{ type: 'text', text: `1. ${id(1)}` }, { type: 'image', data: 'Bw==', mimeType: 'image/webp' }]);
@@ -126,7 +126,7 @@ test('the wiki asks for its agents without a token; a caller that may only read 
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), h.env)).json()).result;
   const names = async write => (await ask(write, 'tools/list')).tools.map(t => t.name);
   assert.deepEqual(await names(false), ['find_ancestors', 'open_board', 'list_boards', 'index_info']);
-  assert.equal((await names(true)).length, 6);
+  assert.equal((await names(true)).length, 7);
   const events = () => h.env.DB.raw.prepare('SELECT actor, kind FROM events').all().map(e => ({ ...e }));
   const find = write => ask(write, 'tools/call', { name: 'find_ancestors', arguments: { image_id: id(0), k: 2, context: 'poster' } });
   const got = JSON.parse((await find(false)).content[0].text);
@@ -134,4 +134,47 @@ test('the wiki asks for its agents without a token; a caller that may only read 
   assert.equal((await ask(false, 'tools/call', { name: 'record_feedback', arguments: { context: 'poster', kind: 'used', image_ids: [id(1)] } })).isError, true);
   assert.deepEqual(events(), []);
   await find(true); assert.deepEqual(events(), [{ actor: 'muse', kind: 'seen' }, { actor: 'muse', kind: 'seen' }]);
+});
+
+test('a rejected image takes its grouped copies with it, and copies of the seed are no ancestors', async () => {
+  const pairs = { 0: 1, 1: 0, 2: 3, 3: 2 }, h = await hosted(7, i => ({ related: i in pairs ? [id(pairs[i])] : [] }));
+  const plain = await h.seek({ image_id: id(0) });
+  assert.deepEqual(h.ids(plain), [2, 4, 5, 6].map(id)); assert.deepEqual(plain.body.left_out, { seed: 1, copy: 2 });
+  await h.call('reads', 'POST', '/api/feedback', { context: 'tea', kind: 'rejected', image_ids: [id(2)] });
+  const r = await h.seek({ image_id: id(0), context: 'tea' });
+  assert.deepEqual(h.ids(r), [4, 5, 6].map(id)); assert.equal(r.body.left_out.context, 2);
+});
+
+test('the card names the newest board the image is on', async () => {
+  const h = await hosted(4), save = title => h.call('reads', 'POST', '/api/boards', { context: 'tea', title, images: [{ image_id: id(1) }] });
+  await save('first'); h.env.DB.raw.exec("UPDATE boards SET created_at = '2020-01-01T00:00:00Z'"); await save('second');
+  const [a, b] = (await h.seek({ image_id: id(0) })).body.results;
+  assert.match(a.card.tie, /^on the board "second" \(\d{4}-\d\d-\d\d\)$/); assert.equal(b.card.tie, null);
+});
+
+test('an image or a why given here waits for the Mac, and only the Mac can fetch it', async () => {
+  const h = await hosted(3), png = Buffer.concat([Buffer.from([0x89]), Buffer.from('PNG and more')]), pic = 'img_' + sha(png).slice(0, 32);
+  const give = body => h.call('reads', 'POST', '/api/capture', body), waiting = async () => (await h.call('reads', 'GET', '/api/status')).body.captures_waiting;
+  for (const bad of [{}, { image_id: id(1) }, { image_id: id(1), why: '  ' }, { image_id: id(1), image_b64: 'eA==', why: 'x' }, { image_b64: 'eA==' }, { image_b64: '%' }, { image_id: id(1), why: 'x'.repeat(501) }, { image_id: id(1), why: 5 }])
+    assert.equal((await give(bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await give({ image_id: id(99), why: 'x' })).status, 404);
+  const big = await give({ image_b64: Buffer.concat([png, Buffer.alloc(1_990_000)]).toString('base64') }); assert.equal(big.status, 413); assert.match(big.body.error, /save it on the Mac/);
+  assert.equal(await waiting(), 0);
+
+  const got = await give({ image_b64: 'data:image/png;base64,' + png.toString('base64'), why: 'the  roof\nline', why_by: 'conner' });
+  assert.deepEqual([got.body.image_id, got.body.status], [pic, 'waiting']);
+  assert.equal((await give({ image_b64: png.toString('base64') })).body.status, 'waiting'); assert.equal(await waiting(), 1);       // the same again adds nothing
+  assert.match((await h.seek({ image_b64: png.toString('base64') })).body.message, /waits for the Mac/);
+  assert.equal((await give({ image_id: id(1), why: 'low light' })).body.status, 'ok');
+  assert.deepEqual((await h.seek({ image_id: id(0) })).body.results[0].why.map(w => [w.text, w.provenance]), [['low light', 'agent']]);
+
+  for (const p of ['captures', 'capture/1']) assert.equal((await h.call('reads', 'GET', '/push/' + p)).status, 403);
+  const box = (await h.call('pushes', 'GET', '/push/captures')).body.captures;
+  assert.deepEqual(box.map(c => [c.seq, c.image_id, c.why, c.provenance, c.has_image]), [[1, pic, 'the roof line', 'conner', 1], [2, id(1), 'low light', 'agent', 0]]);
+  assert.deepEqual(Buffer.from(await (await h.call('pushes', 'GET', '/push/capture/1')).body.arrayBuffer()), png);
+  await h.call('pushes', 'POST', '/push/took', { seq: 2 });
+  assert.equal(await waiting(), 0); assert.equal((await h.call('pushes', 'GET', '/push/capture/1')).status, 404);
+  assert.deepEqual(h.env.DB.raw.prepare('SELECT seq, image FROM captures').all().map(r => ({ ...r })), [{ seq: 2, image: null }]);
+  await h.call('pushes', 'POST', '/push/delete', { ids: [id(1)] });
+  assert.equal(h.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM captures').get().n, 0);
 });

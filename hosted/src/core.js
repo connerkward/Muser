@@ -1,13 +1,15 @@
 // Muser when the Mac is off (CEN-76): a private, read-mostly copy of the library that answers seed -> ancestors.
 //
 // The Mac makes everything (vectors, records, thumbnails) and pushes it here (`muser sync-hosted`, muser/hosted.py). This copy can be deleted and
-// pushed again at any time; the only things born here are feedback events and boards, which the Mac fetches back at its next sync.
+// pushed again at any time; the only things born here are feedback events, boards and captures, which the Mac fetches back at its next sync.
 // Nothing here can turn a new picture or a phrase into a vector. Such a seed gets a status that says so, never a silent empty list. A phrase is
 // kept, the Mac makes its vector at the next sync, and from then on it is searched by meaning here too (CEN-72).
 
 export const COUNT = 9, MOST = 60, POOL = 100, JUNK_MAX = 70, NSFW = 0.9;   // POOL: the most neighbours Vectorize gives at once
 const KINDS = ['seen', 'used', 'rejected'], EXCLUDE = ['rejected', 'seen', 'none'];
 const IMAGE_ID = /^img_[0-9a-f]{32}$/, DAY_MS = 86_400_000;
+
+const WHY_MOST = 500, IMAGE_MOST = 1_990_000;   // a one-line why, as in muser/ingest.py; D1 holds at most 2,000,000 bytes in a row, the rest is for the why
 
 export class Refused extends Error { constructor(status, message) { super(message); this.status = status; } }
 export const refuse = (status, message) => { throw new Refused(status, message); };
@@ -67,19 +69,21 @@ async function excluded(env, context, what) {
   return new Set([...last].filter(([, k]) => k === 'rejected').map(([i]) => i));
 }
 
-/** Similarity, then only taking things away; no ranking of its own (muser/ancestors.py `pick`). `rows` stay in the search's order. */
+/** Similarity, then only taking things away. A turned-down image takes its grouped copies with it, as `Feedback.drop` does. No ranking of its own (muser/ancestors.py `pick`). `rows` stay in the search's order. */
 export function pick(rows, k, { seedId, skip = new Set(), allowNsfw = false, maxJunk = JUNK_MAX, minAesthetic = null } = {}) {
   const taken = [], left = {}, gone = new Set();
   for (const r of rows) {
     if (taken.length === k) break;
+    const copies = JSON.parse(r.related ?? '[]');
     const why = r.image_id === seedId ? 'seed'
-      : skip.has(r.image_id) ? 'context'
+      : skip.has(r.image_id) || copies.some(c => skip.has(c)) ? 'context'
       : !allowNsfw && r.nsfw > NSFW ? 'nsfw'
       : r.junk != null && r.junk >= maxJunk ? 'junk'
       : minAesthetic != null && r.aesthetic != null && r.aesthetic < minAesthetic ? 'below min_aesthetic'
       : gone.has(r.image_id) ? 'copy' : null;
+    if (why === 'seed') for (const c of copies) gone.add(c);
     if (why) { left[why] = (left[why] || 0) + 1; continue; }
-    taken.push(r); for (const c of JSON.parse(r.related)) gone.add(c);
+    taken.push(r); for (const c of copies) gone.add(c);
   }
   return { taken, left };
 }
@@ -124,7 +128,8 @@ export async function findAncestors(env, origin, req) {
     const [v] = IMAGE_ID.test(seedId) ? await env.VECTORS.getByIds([seedId]) : [];
     if (!v) {
       if (kind === 'image_id') refuse(404, `no image here has the id ${seedId}`);
-      return { ...answer, status: 'not_yet_indexed', message: 'this picture is not in the hosted copy, and a new picture can only be taken in on the Mac. Save it to the library; it can be a seed here after the next sync.' };
+      return { ...answer, status: 'not_yet_indexed', message: await waits(env, seedId) ? 'this picture is kept here and waits for the Mac; it can be a seed after the next sync.'
+        : 'this picture is not in the hosted copy, and a new picture can only be taken in on the Mac. Give it to save_image: it can be a seed here after the next sync.' };
     }
     ({ order, score } = await neighbours(env, v.values));
   }
@@ -136,9 +141,13 @@ export async function findAncestors(env, origin, req) {
 
   const ids = taken.map(r => r.image_id), has = new Set((await rowsFor(env, 'SELECT image_id FROM thumbs WHERE image_id IN (??)', ids)).map(r => r.image_id));
   const use = new Map((await rowsFor(env, "SELECT image_id, MAX(at) AS last, MAX(CASE WHEN kind = 'used' THEN context_id END) AS used_in FROM events WHERE image_id IN (??) GROUP BY image_id", ids)).map(r => [r.image_id, r]));
+  const on = new Map((await rowsFor(env, "SELECT e.image_id, b.body FROM events e JOIN boards b ON b.board_id = e.note WHERE e.kind = 'used' AND e.image_id IN (??) ORDER BY b.created_at", ids)).map(r => [r.image_id, JSON.parse(r.body)]));   // the newest board
+  const said = await rowsFor(env, 'SELECT image_id, why AS text, at, provenance FROM captures WHERE why IS NOT NULL AND image_id IN (??) ORDER BY seq', ids);
   const until = Date.now() + DAY_MS;
   for (const r of taken) {
-    const whys = JSON.parse(r.whys), first = whys.find(w => w.provenance === 'conner') ?? whys[0], u = use.get(r.image_id), s = score.get(r.image_id);
+    const whys = JSON.parse(r.whys), b = on.get(r.image_id);
+    for (const { image_id, ...w } of said) if (image_id === r.image_id && !whys.some(x => x.text === w.text)) whys.push(w);     // given here, not yet back from the Mac
+    const first = whys.find(w => w.provenance === 'conner') ?? whys[0], u = use.get(r.image_id), s = score.get(r.image_id);
     const match = asked.filter(w => words(whys.map(x => x.text).join(' ')).includes(w)), same = !!r.cluster && r.cluster === seedRow?.cluster;
     answer.results.push({
       image_id: r.image_id, score: s ?? null, folder: r.folder, file_date: r.day, width: r.width, height: r.height, junk: r.junk, aesthetic: r.aesthetic,
@@ -151,7 +160,7 @@ export async function findAncestors(env, origin, req) {
         source: r.source_url ? { source_url: r.source_url, platform: r.platform } : null,
         now: [s != null && `close to the seed (${s.toFixed(2)})`, match.length && `the note says ${match.map(w => `"${w}"`).join(', ')}`,
           same && `same group as the seed (${r.cluster})`, u ? `last shown ${u.last.slice(0, 10)}` : 'not shown before'].filter(Boolean).join('; '),
-        tie: u?.used_in ? `used in ${u.used_in}` : r.cluster ? `in the group ${r.cluster}` : null,
+        tie: b ? `on the board "${b.title || b.context_id}" (${b.created_at.slice(0, 10)})` : u?.used_in ? `used in ${u.used_in}` : r.cluster ? `in the group ${r.cluster}` : null,
       },
     });
   }
@@ -199,6 +208,33 @@ export async function saveBoard(env, actor, { context, images, title, query, see
   return board;
 }
 
+const waits = async (env, id) => !!await env.DB.prepare('SELECT 1 AS yes FROM captures WHERE image_id = ? AND image IS NOT NULL').bind(id).first();
+const TOOK = "COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'took'), 0)";
+const isImage = b => { const s = String.fromCharCode(...b.subarray(0, 12)); return s.startsWith('\xff\xd8\xff') || s.startsWith('\x89PNG') || s.startsWith('GIF8') || s.startsWith('RIFF') && s.endsWith('WEBP'); };
+
+/** Keep a new image, or one line on why an image is kept, until the Mac fetches it (CEN-75). Only the Mac can make it searchable. */
+export async function capture(env, actor, { image_id, image_b64, why, why_by }) {
+  if (!!image_id === !!image_b64) refuse(400, 'give exactly one of image_id or image_b64');
+  if (why != null && typeof why !== 'string') refuse(400, 'why must be a line of text');
+  const text = why?.trim().replace(/\s+/g, ' ') || null;
+  if (text?.length > WHY_MOST) refuse(400, `a why is one line of at most ${WHY_MOST} characters`);
+  let id = image_id, data = null;
+  if (image_id) { await known(env, [image_id]); if (!text) refuse(400, 'this image is already here; say why it is kept'); } else {
+    if (typeof image_b64 !== 'string') refuse(400, 'image_b64 must be text');
+    data = bytes(image_b64.split(',').pop());
+    if (!isImage(data)) refuse(400, 'image_b64 is not a JPEG, PNG, WebP or GIF image');
+    if (data.length > IMAGE_MOST) refuse(413, `at most ${IMAGE_MOST} bytes fit here and this image has ${data.length}; send a smaller one, or save it on the Mac`);
+    id = 'img_' + (await sha256(data)).slice(0, 32);
+    const have = await env.DB.prepare('SELECT 1 AS yes FROM images WHERE image_id = ?').bind(id).first();
+    if (have || await waits(env, id)) data = null;
+    if (!data && !text) return { image_id: id, status: have ? 'ok' : 'waiting', message: 'this image is already here' };
+  }
+  await env.DB.prepare('INSERT INTO captures (image_id, why, provenance, at, actor, image) VALUES (?, ?, ?, ?, ?, ?)').bind(id, text, why_by === 'conner' ? 'conner' : 'agent', now(), actor, data && data.buffer).run();
+  const here = !!await env.DB.prepare('SELECT 1 AS yes FROM images WHERE image_id = ?').bind(id).first();
+  return here ? { image_id: id, status: 'ok', message: 'the why shows here from now on, and the Mac keeps it at its next sync' }
+    : { image_id: id, status: 'waiting', message: 'kept here; the Mac takes it in at its next sync, and it can be found here after the one that follows' };
+}
+
 export async function listBoards(env, context) {
   const q = context ? env.DB.prepare('SELECT body FROM boards WHERE context_id = ? ORDER BY created_at DESC, board_id DESC LIMIT 200').bind(context) : env.DB.prepare('SELECT body FROM boards ORDER BY created_at DESC, board_id DESC LIMIT 200');
   return (await q.all()).results.map(r => { const b = JSON.parse(r.body); return { board_id: b.board_id, context_id: b.context_id, title: b.title, images: b.image_ids.length, created_at: b.created_at }; });
@@ -212,6 +248,7 @@ export async function openBoard(env, id) {
 export async function status(env) {
   const m = await meta(env), n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM images) AS images, (SELECT COUNT(*) FROM boards) AS boards').first();
   return { hosted: true, status: m.index_version ? 'ok' : 'not_yet_indexed', ...n, model: m.model ?? null, index_version: m.index_version ?? null, indexed_through: m.indexed_through ?? null, pushed_at: m.pushed_at ?? null,
+    captures_waiting: (await env.DB.prepare(`SELECT COUNT(*) AS n FROM captures WHERE seq > ${TOOK}`).first()).n,
     phrases_waiting: (await env.DB.prepare('SELECT COUNT(*) AS n FROM phrases WHERE vector IS NULL').first()).n,
     text_search: 'by meaning for a phrase asked before the last sync; any other phrase by its words in notes and captions' };
 }
@@ -230,6 +267,13 @@ export async function push(env, url, request, what) {
     const ev = (await env.DB.prepare("SELECT * FROM events WHERE origin = 'hosted' AND seq > ? ORDER BY seq LIMIT 1000").bind(after('event')).all()).results;
     const bo = (await env.DB.prepare("SELECT seq, body FROM boards WHERE origin = 'hosted' AND seq > ? ORDER BY seq LIMIT 100").bind(after('board')).all()).results;
     return { events: ev, boards: bo.map(b => ({ seq: b.seq, ...JSON.parse(b.body) })) };
+  }
+  if (what === 'captures' && get)        // what waits for the Mac; the images themselves one by one, below
+    return { captures: (await env.DB.prepare(`SELECT seq, image_id, why, provenance, at, actor, image IS NOT NULL AS has_image FROM captures WHERE seq > ${TOOK} ORDER BY seq LIMIT 100`).all()).results };
+  const captured = what.match(/^capture\/(\d+)$/)?.[1];
+  if (captured && get) {
+    const row = await env.DB.prepare('SELECT image FROM captures WHERE seq = ? AND image IS NOT NULL').bind(Number(captured)).first();
+    return row ? new Response(new Uint8Array(row.image), { headers: { 'content-type': 'application/octet-stream' } }) : refuse(404, 'no image waits under that number');
   }
   if (what === 'phrases' && get)         // asked here and still without a vector, for the Mac to make
     return { phrases: (await env.DB.prepare('SELECT phrase FROM phrases WHERE vector IS NULL ORDER BY asked_at LIMIT 1000').all()).results.map(r => r.phrase) };
@@ -264,6 +308,13 @@ export async function push(env, url, request, what) {
     if (its.length) await env.DB.batch(its.map(p => env.DB.prepare('INSERT INTO phrases (phrase, asked_at, vector) VALUES (?, ?, ?) ON CONFLICT (phrase) DO UPDATE SET vector = excluded.vector').bind(p.phrase, now(), bytes(p.vector).buffer)));
     return { phrases: its.length };
   }
+  if (what === 'took') {                 // the Mac has everything up to here. A why stays only while its image is here; the next push brings it back with the record
+    if (!Number.isInteger(b.seq) || b.seq < 1) refuse(400, 'seq must be a number');
+    await env.DB.batch([env.DB.prepare("INSERT OR REPLACE INTO meta VALUES ('took', ?)").bind(String(b.seq)),
+      env.DB.prepare('DELETE FROM captures WHERE seq <= ? AND image_id NOT IN (SELECT image_id FROM images)').bind(b.seq),
+      env.DB.prepare('UPDATE captures SET image = NULL WHERE seq <= ? AND image IS NOT NULL').bind(b.seq)]);
+    return { ok: true };
+  }
   if (what === 'feedback') {
     const all = [...list(b.events, 'events').map(e => addEvent(env, e, 'local')), ...list(b.boards, 'boards').map(x => addBoard(env, x, 'local'))];
     if (all.length) await env.DB.batch(all);
@@ -271,7 +322,7 @@ export async function push(env, url, request, what) {
   }
   if (what === 'delete') {               // the rows first: from then on no search shows it, even if the rest fails
     const ids = list(b.ids, 'ids');
-    if (ids.length) await env.DB.batch(chunks(ids, 90).flatMap(p => ['words WHERE rowid IN (SELECT n FROM images WHERE image_id IN (??))', 'images WHERE image_id IN (??)', 'thumbs WHERE image_id IN (??)']
+    if (ids.length) await env.DB.batch(chunks(ids, 90).flatMap(p => ['words WHERE rowid IN (SELECT n FROM images WHERE image_id IN (??))', 'images WHERE image_id IN (??)', 'thumbs WHERE image_id IN (??)', `captures WHERE seq <= ${TOOK} AND image_id IN (??)`]
       .map(q => env.DB.prepare('DELETE FROM ' + q.replace('??', marks(p.length))).bind(...p))));
     if (ids.length) await env.VECTORS.deleteByIds(ids);
     return { deleted: ids.length };
