@@ -711,7 +711,8 @@ def sync_hosted_cmd(
     if not token:
         raise typer.BadParameter("set MUSER_HOSTED_TOKEN to the push token")
     try:
-        s = sync(Hosted(url, token), replica, vectors, version=MuserIndex().version, most=most, allow_shrink=allow_shrink)
+        s = sync(Hosted(url, token), replica, vectors, version=MuserIndex().version, most=most, allow_shrink=allow_shrink,
+                 embed=lambda name, phrases: load_model(name).embed_queries(phrases))   # the model is loaded only if a phrase waits
     except HostedError as e:
         typer.echo(f"stopped: {e}", err=True)
         raise typer.Exit(1)

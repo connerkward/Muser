@@ -102,6 +102,35 @@ def test_mac_off_seed_to_ancestors(worker, library):
 
 
 @needs_node
+def test_a_phrase_asked_with_the_mac_off_is_searched_by_meaning_after_the_next_sync(worker, library):
+    tmp, recs, vecs = library
+    push, read = worker()
+    ids, files, calls = [r["image_id"] for r in recs], _write(tmp, recs, vecs), []
+
+    def embed(model, phrases):
+        calls.append((model, phrases))
+        return [[1.0, 1.1, 0.5]] * len(phrases)                  # points at the last picture
+
+    ask = lambda text: read.call("POST", "/api/ancestors", {"text": text, "k": 3})
+    assert H.sync(push, *files, root=tmp / "home", embed=embed)["phrases"] == 0 and calls == []   # nothing waits: no model is loaded
+    first = ask(" Calm Roof ")
+    assert first["status"] == "degraded_text" and [r["image_id"] for r in first["results"]] == [ids[3]]   # by the word "roof" in a note
+    assert ask("zeppelin")["status"] == "empty" and read.call("GET", "/api/status")["phrases_waiting"] == 2
+    assert H.sync(push, *files, root=tmp / "home")["phrases"] == 0                                        # a sync without a model leaves them waiting
+
+    assert H.sync(push, *files, root=tmp / "home", embed=embed)["phrases"] == 2
+    assert calls == [("m", ["calm roof", "zeppelin"])]
+    again = ask("calm roof")
+    assert again["status"] == "ok" and "message" not in again and [r["image_id"] for r in again["results"]] == ids[:-4:-1]
+    assert again["results"][0]["score"] == pytest.approx(1.0) and ask("Zeppelin")["status"] == "ok"
+    assert ask("quiet roof")["status"] == "degraded_text"         # a different phrase is still only words
+    with pytest.raises(H.HostedError, match="409"):
+        push.call("POST", "/push/phrases", {"model": "other", "phrases": []})
+    with pytest.raises(H.HostedError, match="403"):
+        read.call("GET", "/push/phrases")
+
+
+@needs_node
 def test_a_half_export_does_not_empty_the_copy(worker, library, monkeypatch):
     tmp, recs, vecs = library
     push, read = worker()

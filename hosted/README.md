@@ -7,7 +7,8 @@ ancestors, in the same order and with the same things left out as `find_ancestor
 |---|---|
 | an image of the library, by `image_id` or as the very same file | the full search (`ok`) |
 | a new picture | `not_yet_indexed`: only the Mac can turn it into a vector; save it to the library, it works after the next sync |
-| a phrase | `degraded_text`: matched by words in notes and captions, not by meaning. A bank of ready-made phrases was measured and lost too much (CEN-72) |
+| a phrase asked before the last sync | the full search (`ok`): the Mac made its vector during that sync |
+| any other phrase | `degraded_text`: matched by words in notes and captions, not by meaning, and kept so that the next sync makes its vector. A bank of ready-made phrases was measured and lost too much (CEN-72) |
 
 Fewer than asked with `pool_exhausted: true`: Vectorize gives at most 100 neighbours, and what was left out used them up.
 
@@ -15,7 +16,8 @@ Fewer than asked with `pool_exhausted: true`: Vectorize gives at most 100 neighb
 
 Per image: id, thumbnail of 320 px, vector, notes, caption, scores, date, the web address it was saved from (without keys or logins), the *name* of its folder, Drive id if known. Never a full path, never an original, nothing
 that was ever under `proj-securestore`. By default the 6,510 images the free tier holds (5M numbers / 768): first those with a note, a board or a use, then the newest.
-The copy can be deleted and filled again. Only feedback and boards are born there; every sync fetches them first.
+The phrases asked here are kept too, with their vectors.
+The copy can be deleted and filled again (phrases then start from nothing). Only feedback, boards and phrases are born there; every sync fetches feedback and boards first.
 
 Free tier, measured with 6,510 images on a local D1: first fill about 20,000 rows written plus one per thumbnail (100,000 a day are free), a sync without changes 6 written and 13,000 read,
 one answer about 220 read (a phrase 16,000; 5 million a day are free).

@@ -95,6 +95,10 @@ def thumbnail(rec: dict) -> bytes | None:
     return None
 
 
+def _floats(vector) -> bytes:
+    return struct.pack(f"<{len(vector)}f", *vector)
+
+
 def _cursor(root: Path) -> Path:
     return Path(root) / "hosted.json"
 
@@ -127,7 +131,8 @@ def fetch(hosted: Hosted, copy: str, root: Path = MUSER_HOME) -> int:
 
 
 def sync(hosted: Hosted, replica, vectors, *, version=lambda model: None, most: int | None = None, allow_shrink: bool = False,
-         root: Path = MUSER_HOME) -> dict:
+         root: Path = MUSER_HOME, embed=None) -> dict:
+    """``embed(model name, phrases) -> vectors``: how the phrases asked over there get their vectors; without it they wait."""
     text, _ = build_replica(load_records(replica))
     records = {r["image_id"]: r for r in map(json.loads, text.splitlines())}
     vecs, models, size = {}, set(), 0
@@ -135,7 +140,7 @@ def sync(hosted: Hosted, replica, vectors, *, version=lambda model: None, most: 
         for line in f:
             v = json.loads(line)
             if v["image_id"] in records:
-                vecs[v["image_id"]] = struct.pack(f"<{len(v['vector'])}f", *v["vector"])
+                vecs[v["image_id"]] = _floats(v["vector"])
                 models.add(v["model"])
                 size = len(v["vector"])
     if not vecs:
@@ -191,7 +196,17 @@ def sync(hosted: Hosted, replica, vectors, *, version=lambda model: None, most: 
         hosted.call("POST", "/push/feedback", {"events": [], "boards": [{**b, "files": {}} for b in boards[n:n + 50]]})
     _keep_place(root, copy, sent=len(events))
 
+    phrases = 0
+    while embed:                                       # the same call the search here makes for a phrase (service.py, /api/ancestors)
+        asked = hosted.call("GET", "/push/phrases")["phrases"]
+        if not asked:
+            break
+        made = [{"phrase": p, "vector": base64.b64encode(_floats(v)).decode()} for p, v in zip(asked, embed(model, asked), strict=True)]
+        for n in range(0, len(made), ROWS):
+            hosted.call("POST", "/push/phrases", {"model": model, "phrases": made[n:n + ROWS]})
+        phrases += len(made)
+
     through = max((h.get("seen_at") or "" for r in chosen.values() for h in r.get("path_history") or []), default="")
     hosted.call("POST", "/push/done", {"index_version": str(version(model) or hashlib.sha256(text.encode()).hexdigest()[:12]), "indexed_through": through})
     return {"images": len(chosen), "new": len(new), "changed": len(changed), "deleted": len(gone), "without_thumbnail": without,
-            "left_here": len(vecs) - len(chosen), "feedback_fetched": fetched}
+            "left_here": len(vecs) - len(chosen), "feedback_fetched": fetched, "phrases": phrases}

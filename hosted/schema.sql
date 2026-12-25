@@ -16,4 +16,7 @@ CREATE INDEX IF NOT EXISTS events_image ON events (image_id);
 CREATE TABLE IF NOT EXISTS boards (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, board_id TEXT UNIQUE NOT NULL, context_id TEXT NOT NULL, created_at TEXT NOT NULL, body TEXT NOT NULL, origin TEXT NOT NULL
 );
+-- phrases asked here: without a vector until the Mac's next sync makes one (CEN-72), from then on searched by meaning
+CREATE TABLE IF NOT EXISTS phrases (phrase TEXT PRIMARY KEY, asked_at TEXT NOT NULL, vector BLOB);
+CREATE INDEX IF NOT EXISTS phrases_open ON phrases (asked_at) WHERE vector IS NULL;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

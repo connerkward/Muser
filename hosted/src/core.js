@@ -2,7 +2,8 @@
 //
 // The Mac makes everything (vectors, records, thumbnails) and pushes it here (`muser sync-hosted`, muser/hosted.py). This copy can be deleted and
 // pushed again at any time; the only things born here are feedback events and boards, which the Mac fetches back at its next sync.
-// Nothing here can turn a new picture or a phrase into a vector. Such a seed gets a status that says so, never a silent empty list.
+// Nothing here can turn a new picture or a phrase into a vector. Such a seed gets a status that says so, never a silent empty list. A phrase is
+// kept, the Mac makes its vector at the next sync, and from then on it is searched by meaning here too (CEN-72).
 
 export const COUNT = 9, MOST = 60, POOL = 100, JUNK_MAX = 70, NSFW = 0.9;   // POOL: the most neighbours Vectorize gives at once
 const KINDS = ['seen', 'used', 'rejected'], EXCLUDE = ['rejected', 'seen', 'none'];
@@ -84,7 +85,16 @@ export function pick(rows, k, { seedId, skip = new Set(), allowNsfw = false, max
 }
 
 const WORD = /[\p{L}\p{N}]{3,}/gu;
+/** The Mac's search embeds a phrase in lower case; this is the same phrase, and the key it is kept under. */
+const phraseOf = text => text.trim().toLowerCase();
 const words = text => [...new Set((text || '').toLowerCase().match(WORD) || [])];
+
+const floats = data => [...new Float32Array(data.buffer)];
+
+async function neighbours(env, vector) {
+  const near = (await env.VECTORS.query(vector, { topK: POOL })).matches;
+  return { order: near.map(n => n.id), score: new Map(near.map(n => [n.id, n.score])) };
+}
 
 export async function findAncestors(env, origin, req) {
   const given = ['text', 'image_id', 'image_b64'].filter(n => typeof req[n] === 'string' && req[n].trim());
@@ -96,13 +106,18 @@ export async function findAncestors(env, origin, req) {
   if (!m.index_version) return { ...answer, status: 'not_yet_indexed', message: 'nothing has been pushed here yet; run `muser sync-hosted` on the Mac' };
   const skip = await excluded(env, req.context?.trim(), req.exclude ?? 'rejected');
 
-  let order, score = new Map(), seedId = null, seedRow = null, asked = [];
+  let order, score = new Map(), seedId = null, seedRow = null, asked = [], words_only = false;
   if (kind === 'text') {
     // his notes and the captions, by word. Not the search by meaning: that needs the encoder on the Mac.
     answer.seed.text = req.text; asked = words(req.text);
-    answer.message = 'the Mac is not asked here, so a phrase is matched by its words in notes and captions, not by meaning. An image from the library as the seed gets the full search.';
+    const phrase = phraseOf(req.text), kept = await env.DB.prepare('SELECT vector FROM phrases WHERE phrase = ?').bind(phrase).first();
+    if (kept?.vector) ({ order, score } = await neighbours(env, floats(new Uint8Array(kept.vector)))); else {
+    if (!kept) await env.DB.prepare('INSERT OR IGNORE INTO phrases (phrase, asked_at) VALUES (?, ?)').bind(phrase, now()).run();
+    words_only = true;
+    answer.message = 'the Mac is not asked here, so this phrase is matched by its words in notes and captions, not by meaning. It is kept: after the next sync of the Mac it is searched by meaning. An image from the library as the seed gets the full search now.';
     order = asked.length ? (await env.DB.prepare('SELECT i.image_id FROM words JOIN images i ON i.n = words.rowid WHERE words MATCH ? ORDER BY bm25(words), i.image_id LIMIT ?')
       .bind(asked.map(w => `"${w}"`).join(' OR '), POOL).all()).results.map(r => r.image_id) : [];
+    }
   } else {
     seedId = kind === 'image_id' ? req.image_id.trim() : 'img_' + (await sha256(bytes(req.image_b64.split(',').pop()))).slice(0, 32);
     answer.seed.image_id = seedId;
@@ -111,8 +126,7 @@ export async function findAncestors(env, origin, req) {
       if (kind === 'image_id') refuse(404, `no image here has the id ${seedId}`);
       return { ...answer, status: 'not_yet_indexed', message: 'this picture is not in the hosted copy, and a new picture can only be taken in on the Mac. Save it to the library; it can be a seed here after the next sync.' };
     }
-    const near = (await env.VECTORS.query(v.values, { topK: POOL })).matches;
-    order = near.map(n => n.id); score = new Map(near.map(n => [n.id, n.score]));
+    ({ order, score } = await neighbours(env, v.values));
   }
   const rows = new Map((await rowsFor(env, 'SELECT * FROM images WHERE image_id IN (??)', [...order, ...(seedId ? [seedId] : [])])).map(r => [r.image_id, r]));
   seedRow = rows.get(seedId);
@@ -144,8 +158,8 @@ export async function findAncestors(env, origin, req) {
   answer.left_out = left;
   // fewer than asked while the neighbour list was full: there may be more further out that this copy cannot reach
   if (taken.length < k && order.length === POOL) answer.pool_exhausted = true;
-  answer.status = !taken.length ? 'empty' : kind === 'text' ? 'degraded_text' : 'ok';
-  if (answer.status === 'empty' && kind === 'text') answer.degraded = 'text';
+  answer.status = !taken.length ? 'empty' : words_only ? 'degraded_text' : 'ok';
+  if (answer.status === 'empty' && words_only) answer.degraded = 'text';
   return answer;
 }
 
@@ -198,7 +212,8 @@ export async function openBoard(env, id) {
 export async function status(env) {
   const m = await meta(env), n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM images) AS images, (SELECT COUNT(*) FROM boards) AS boards').first();
   return { hosted: true, status: m.index_version ? 'ok' : 'not_yet_indexed', ...n, model: m.model ?? null, index_version: m.index_version ?? null, indexed_through: m.indexed_through ?? null, pushed_at: m.pushed_at ?? null,
-    text_search: 'by words in notes and captions only; the search by meaning needs the Mac' };
+    phrases_waiting: (await env.DB.prepare('SELECT COUNT(*) AS n FROM phrases WHERE vector IS NULL').first()).n,
+    text_search: 'by meaning for a phrase asked before the last sync; any other phrase by its words in notes and captions' };
 }
 
 // ---- the producer's side ---------------------------------------------------------------------------------------------------------------------
@@ -216,6 +231,8 @@ export async function push(env, url, request, what) {
     const bo = (await env.DB.prepare("SELECT seq, body FROM boards WHERE origin = 'hosted' AND seq > ? ORDER BY seq LIMIT 100").bind(after('board')).all()).results;
     return { events: ev, boards: bo.map(b => ({ seq: b.seq, ...JSON.parse(b.body) })) };
   }
+  if (what === 'phrases' && get)         // asked here and still without a vector, for the Mac to make
+    return { phrases: (await env.DB.prepare('SELECT phrase FROM phrases WHERE vector IS NULL ORDER BY asked_at LIMIT 1000').all()).results.map(r => r.phrase) };
   const thumbOf = what.match(/^thumb\/(img_[0-9a-f]{32})$/)?.[1];
   if (thumbOf && request.method === 'PUT') {
     const data = await request.arrayBuffer();
@@ -231,7 +248,7 @@ export async function push(env, url, request, what) {
     // `copy` names this filling: after a rebuild the list of what was born here starts at 1 again, and the Mac must not go on at its old place
     if (!model) await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO meta VALUES ('copy', ?)").bind(uid()), env.DB.prepare("INSERT OR IGNORE INTO meta VALUES ('model', ?)").bind(b.model)]);
     for (const r of rows) if (!IMAGE_ID.test(r.image_id) || !r.digest) refuse(400, 'a row needs image_id and digest');
-    const vec = rows.filter(r => r.vector).map(r => ({ id: r.image_id, values: [...new Float32Array(bytes(r.vector).buffer)] }));
+    const vec = rows.filter(r => r.vector).map(r => ({ id: r.image_id, values: floats(bytes(r.vector)) }));
     if (vec.length) await env.VECTORS.upsert(vec);
     await env.DB.batch(rows.flatMap(r => [
       env.DB.prepare(`INSERT INTO images (${COLUMNS}) VALUES (${marks(COLUMNS.length)}) ON CONFLICT (image_id) DO UPDATE SET ${COLUMNS.slice(1).map(c => `${c} = excluded.${c}`)}`).bind(...COLUMNS.map(c => c === 'whys' || c === 'related' ? JSON.stringify(r[c] ?? []) : r[c] ?? null)),
@@ -239,6 +256,13 @@ export async function push(env, url, request, what) {
       env.DB.prepare('INSERT INTO words (rowid, text) SELECT n, ? FROM images WHERE image_id = ?').bind([...(r.whys ?? []).map(w => w.text), r.caption].filter(Boolean).join('\n'), r.image_id),
     ]));
     return { rows: rows.length, vectors: vec.length };
+  }
+  if (what === 'phrases') {
+    const its = list(b.phrases, 'phrases'), model = (await meta(env)).model;
+    if (!b.model || model !== b.model) refuse(409, `this copy holds vectors of ${model}`);
+    for (const p of its) if (typeof p.phrase !== 'string' || !p.vector) refuse(400, 'a phrase needs its text and its vector');
+    if (its.length) await env.DB.batch(its.map(p => env.DB.prepare('INSERT INTO phrases (phrase, asked_at, vector) VALUES (?, ?, ?) ON CONFLICT (phrase) DO UPDATE SET vector = excluded.vector').bind(p.phrase, now(), bytes(p.vector).buffer)));
+    return { phrases: its.length };
   }
   if (what === 'feedback') {
     const all = [...list(b.events, 'events').map(e => addEvent(env, e, 'local')), ...list(b.boards, 'boards').map(x => addBoard(env, x, 'local'))];
