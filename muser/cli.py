@@ -672,7 +672,8 @@ def records_cmd(
     from muser.records import write_records
     paths = MuserIndex().paths(model, str(Path(under).expanduser().resolve()) if under else None)
     s = write_records(paths, model, out)
-    typer.echo(f"records={s['records']} seen={s['seen']} kept_unseen={s['kept_unseen']} missing={s['missing']}")
+    typer.echo(f"records={s['records']} seen={s['seen']} kept_unseen={s['kept_unseen']} missing={s['missing']} "
+               f"wiki_pages={s['wiki_pages']} linked={s['linked']}")
 
 
 @app.command("export-replica")

@@ -14,6 +14,7 @@ from muser.card import all_whys, use_history
 from muser.feedback import Feedback
 from muser.imagerecord import file_image_id, content_hash, image_id
 from muser.ingest import Whys
+from muser.links import Names, links
 from muser.paths import MUSER_HOME
 from muser.replica import load_records
 from muser.source import drive_id, source
@@ -207,7 +208,26 @@ def build_records(paths, model: str, previous: list[dict] | None = None, root: P
         records[iid] = rec
 
     out = [records[i] for i in sorted(records)]
-    return out, {"records": len(out), "seen": len(seen), "kept_unseen": len(out) - len(seen), "missing": missing}
+    named = [r for r in out if r.get("why")]
+    names = Names() if named else None
+    if names and names.pages:               # without the wiki here, what was found before stays
+        for rec in named:
+            _tie(rec, links(rec["why"], names))
+    return out, {"records": len(out), "seen": len(seen), "kept_unseen": len(out) - len(seen), "missing": missing,
+                 "wiki_pages": names.pages if names else 0, "linked": sum(bool(r.get("links")) for r in out)}
+
+
+def _tie(rec: dict, found: list[dict]) -> None:
+    """note_ids and wiki_refs, and in `links` where each name stood. Only what a why or board note names (CEN-D138)."""
+    for key in ("note_ids", "wiki_refs", "links"):
+        rec.pop(key, None)
+        rec["provenance"].pop(key, None)
+    ties = {"note_ids": [x["ref"] for x in found if x["kind"] == "note"],
+            "wiki_refs": [x["ref"] for x in found if x["kind"] == "wiki"]}
+    ties = {k: list(dict.fromkeys(v)) for k, v in ties.items() if v}
+    if found:
+        rec.update(ties, links=found)
+        rec["provenance"].update({k: "derived" for k in (*ties, "links")})
 
 
 def write_records(paths, model: str, out, root: Path = MUSER_HOME) -> dict:

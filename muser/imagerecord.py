@@ -6,7 +6,7 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 PROVENANCE = ("conner", "harvested", "derived", "agent")
-_LISTS = ("path_history", "why", "note_ids", "wiki_refs", "related_image_ids", "board_ids", "tags", "palette")
+_LISTS = ("path_history", "why", "note_ids", "wiki_refs", "links", "related_image_ids", "board_ids", "tags", "palette")
 _PERCEPTION = ("caption", "ocr", "tags", "aesthetic", "junk", "nsfw", "ai_likelihood", "palette",
                "embedding_model", "embedding_version")
 

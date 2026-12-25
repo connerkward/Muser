@@ -99,6 +99,10 @@ See `REQUIREMENTS.md` for scope/decisions.
   by `muser ocr` (hours). Find by it: `muser ocr "words"`, the search box with the words in quotes, MCP `find_text`, `GET /api/ocr?q=`; also in the record and on the image page. Never `proj-securestore`, never sent to `hosted/`.
 - **The image page's "why"** (CEN-79, `app.html` `whyHtml`): notes, source, boards and use from `/api/image-detail`; a typed note goes to `/api/capture`
   as Conner's own words and only ever adds. **Boards** tab (`openBoards`, `#/boards/<id>`): saved boards, read-only.
+- `muser/links.py` — **which notes and wiki pages an image is tied to** (CEN-79, CEN-D138): only those that a why or a board note *names*
+  (wiki path or link, note id, title of four words or more; a shorter title only in `[[ ]]` or, from two words, in quotes). A name that fits
+  more than one links nothing; likeness never links. `note_ids`, `wiki_refs`, and in `links` where each name stood. Worked out again on every
+  `muser records` and `/api/record` from the wiki checkout (`MUSER_WIKI`, default `~/dev/wikis/wikis`); without that folder earlier links stay.
 - `muser/source.py` — **where a file was downloaded from** (CEN-79): macOS's `kMDItemWhereFroms`, cleaned of logins and keys, into the record
   (`source_url`, `source_image_url`, `platform`, and `drive_file_id` from Google Drive's own attribute; `harvested`) and the card. Files that lost the attribute keep what an earlier `muser records` read.
 - `hosted/` + `muser/hosted.py` — **the hosted copy** (CEN-76, not deployed): Cloudflare Worker (plain JS, D1 + Vectorize; agents reach it through the llm-wiki MCP as `muser_*` tools, only the Mac has a token)
