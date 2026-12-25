@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -29,6 +31,34 @@ _QUOTED = re.compile(r"\"([^\"\n]+)\"|“([^”\n]+)”|‘([^’\n]+)’|«([^�
 
 def folder() -> Path:
     return Path(os.environ.get("MUSER_WIKI") or "~/dev/wikis/wikis").expanduser()
+
+
+def refresh() -> str | None:
+    """Bring the wiki checkout up to date before its names are read, and say how that went. None: there is no checkout here.
+    Only fast-forward: local work there is never touched. A failure is told and the copy is used as it is."""
+    root = folder()
+    git = ["git", "-C", str(root)]
+    if not root.is_dir():
+        return None
+    # to a file, not a pipe: a helper that outlives git would keep a pipe open
+    with tempfile.TemporaryFile() as out:
+        def run(*cmd, wait=20):
+            out.seek(0)
+            out.truncate()
+            code = subprocess.run([*git, *cmd], stdin=subprocess.DEVNULL, stdout=out, stderr=out, timeout=wait,
+                                  env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode
+            out.seek(0)
+            return code, out.read().decode("utf-8", "replace").strip()
+        try:
+            if run("rev-parse", "--is-inside-work-tree")[0]:
+                return None
+            code, said = run("pull", "--ff-only", wait=120)
+            at = run("log", "-1", "--format=%h of %cI")[1]
+        except (OSError, subprocess.TimeoutExpired) as e:
+            code, said, at = 1, "no answer in time" if isinstance(e, subprocess.TimeoutExpired) else str(e), "unknown state"
+    if code:
+        return f"wiki: git pull --ff-only FAILED in {root}, going on with the copy as it is ({at}); newer notes are not linked. Git said: {' '.join(said.split())[-300:]}"
+    return f"wiki: up to date, {at}"
 
 
 def _words(text: str) -> tuple[str, ...]:

@@ -10,6 +10,9 @@ ancestors, in the same order and with the same things left out as `find_ancestor
 | a phrase asked before the last sync | the full search (`ok`): the Mac made its vector during that sync |
 | any other phrase | `degraded_text`: matched by words in notes and captions, not by meaning, and kept so that the next sync makes its vector. A bank of ready-made phrases was measured and lost too much (CEN-72) |
 
+For a phrase, images whose saved why or board note has all its words come first, at most half of the answer, with `found_by: "why"` and the note in `found_why`
+(the same rule as on the Mac, `find_whys` in `muser/card.py`; words in a script without spaces, such as Chinese, are found only at the start of a run).
+
 Fewer than asked with `pool_exhausted: true`: Vectorize gives at most 100 neighbours, and what was left out used them up.
 
 ## What is stored there

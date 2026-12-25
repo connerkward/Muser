@@ -5,7 +5,7 @@ import { capture, findAncestors, listBoards, openBoard, recordFeedback, Refused,
 const str = description => ({ type: 'string', description }), CONTEXT = str('The project or session this is for, e.g. "tea house poster"');
 const TOOLS = [
   { name: 'find_ancestors', reads: true, description: "Find what in the user's own image library an image descends from: about nine of their own images, with why each was saved. This is the hosted copy, for when the Mac is off: "
-      + 'the seed is an image of the library (image_id, or the bytes of the very same file). A phrase asked here before is searched by meaning (ok); a new one is matched by words in notes and captions (degraded_text) and searched by meaning after the next sync of the Mac. Always read `status` and `message`.',
+      + 'the seed is an image of the library (image_id, or the bytes of the very same file). A phrase asked here before is searched by meaning (ok); a new one is matched by words in notes and captions (degraded_text) and searched by meaning after the next sync of the Mac. An image whose saved why or board note has all the words comes first, marked found_by "why". Always read `status` and `message`.',
     inputSchema: { type: 'object', properties: { image_id: str('Id of an image in the library (img_...)'), image_b64: str('The file itself, base64; must be a file already in the library'), text: str('A phrase; a new one is matched by words only until the next sync'),
       k: { type: 'integer', minimum: 1, maximum: 60, default: 9 }, context: CONTEXT, exclude: { type: 'string', enum: ['rejected', 'seen', 'none'], default: 'rejected' }, allow_nsfw: { type: 'boolean', default: false } } },
     run: async (env, origin, who, a) => {

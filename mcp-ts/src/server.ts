@@ -204,7 +204,9 @@ async function galleryResult(
     ? results
         .map((h, i) => {
           const ai = typeof h.ai_pct === "number" ? `, AI ${h.ai_pct}%` : "";
-          return `${i + 1}. ${h.path} (${((h.prob ?? h.score) * 100).toFixed(1)}%${ai})`;
+          const w = h.found_why;
+          const note = w ? `\n   found by its note (${w.provenance}, ${w.at.slice(0, 10)}): ${w.text}` : "";
+          return `${i + 1}. ${h.path} (${((h.prob ?? h.score) * 100).toFixed(1)}%${ai})${note}`;
         })
         .join("\n")
     : leftOut
@@ -304,7 +306,8 @@ export function createServer(): McpServer {
       title: "Search images",
       description:
         "Semantically search your image library by natural-language description and open a visual " +
-        "gallery of the best matches. Searches the whole index by default; pass a folder only to " +
+        "gallery of the best matches. Images whose saved why or board note has all the words come first, marked as " +
+        "found by their note. Searches the whole index by default; pass a folder only to " +
         "scope/ensure indexing of a specific folder first. Optional filters: ai_min (keep only " +
         "results whose AI-generated likelihood %% is at least this), sort ('ai' = most-AI-likely " +
         "first, 'ai_asc' = least), and min_short_side / max_long_side resolution bounds in px. " +

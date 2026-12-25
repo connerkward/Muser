@@ -3451,6 +3451,7 @@ function _normField(h, m, st){
   return (v - s.lo) / (s.hi - s.lo);       // min–max → [0,1], order-preserving
 }
 function _sortBlendKey(h, w, st){
+  if(h.found_by === "why") return 100;     // found by its note: stays first, in the service's order
   return SORT_METRICS.reduce((sum, m) => sum + w[m.id] * _normField(h, m, st), 0);
 }
 function applySortBlend(){
@@ -4003,7 +4004,9 @@ function _buildCard(h){
   const scoreTitle = (h._blendPct != null) ? "aesthetic-blend score (relative to top of this ranking)"
     : (h.prob!=null ? "match probability (SigLIP-calibrated)" : "cosine similarity");
   const dupes=h.dupe_count||1;
-  const words = h.line != null;       // found by the text in it: show that line, there is no score
+  const note = h.found_why;           // found by its why or board note: show that note
+  const line = note ? `${note.provenance === "conner" ? "your note" : "an agent's note"}: ${note.text}` : h.line;
+  const words = line != null;         // or by the text in it: show that line. Neither has a score
   const badge = dupes>1 ? `<span class="dupe" title="${dupes} copies — click to see all">${dupes} copies</span>` : "";
   const aib = aiBadge(h.ai_pct);
   // Outpaintings: variant-count badge. Clicking the thumb drills into all N re-rolls
@@ -4032,7 +4035,7 @@ function _buildCard(h){
   c.innerHTML=`
     <div class="thumb">${words ? "" : `<span class="scoreb" title="${scoreTitle}">${pct}</span>`}${badge}${albumBadge}${aib}<img decoding="async" fetchpriority="high" src="${thumbSrc}" title="${h.name} · uid:${uid}"></div>
     <div class="meta"><div class="name" title="${h.path}${uid?' · uid:'+uid:''}">${h.name}</div>
-      ${words ? `<div class="dfact">${esc(h.line)}</div>` : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>
+      ${words ? `<div class="dfact"${note ? ' title="Found by its note"' : ""}>${esc(line)}</div>` : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>
     <div class="foot">
       <button class="add" data-path="${h.path.replace(/"/g, '&quot;')}" title="Add to selection (session cart)">${cartHas(h.path) ? "× Added" : "+ Add"}</button>
       <span class="more">

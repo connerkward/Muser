@@ -280,6 +280,8 @@ def search(
         parent = "file://" + urllib.parse.quote(os.path.dirname(h["path"]))
         ai = f"  [magenta]AI {h['ai_pct']}%[/]" if h.get("ai_pct") is not None else ""
         con.print(f"  {i:2}. {h['score']*100:5.1f}%  [link={parent}]{h['name']}[/link]{ai}  [dim]{h['path']}[/dim]")
+        if w := h.get("found_why"):
+            con.print(f"      found by its note ({w['provenance']}, {w['at'][:10]}): {w['text']}", markup=False)
 
 
 @app.command()

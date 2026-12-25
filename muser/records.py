@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,7 +16,7 @@ from muser.card import all_whys, use_history
 from muser.feedback import Feedback
 from muser.imagerecord import file_image_id, content_hash, image_id
 from muser.ingest import Whys
-from muser.links import Names, links
+from muser.links import Names, links, refresh
 from muser.paths import MUSER_HOME
 from muser.replica import load_records
 from muser.source import drive_id, source
@@ -232,6 +234,8 @@ def _tie(rec: dict, found: list[dict]) -> None:
 
 def write_records(paths, model: str, out, root: Path = MUSER_HOME) -> dict:
     out = Path(out)
+    if said := refresh():
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {said}", file=sys.stderr, flush=True)
     previous = load_records(out) if out.exists() else []
     known = Known(root)
     records, stats = build_records(paths, model, previous, root, known)

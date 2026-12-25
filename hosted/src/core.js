@@ -93,6 +93,28 @@ const WORD = /[\p{L}\p{N}]{3,}/gu;
 const phraseOf = text => text.trim().toLowerCase();
 const words = text => [...new Set((text || '').toLowerCase().match(WORD) || [])];
 
+const SMALL = new Set('the and for with that this from are was not but his her its our your have has all any out into very more some just like'.split(' '));
+const NOTE_POOL = 500;
+/** Images whose why or board note has every word of the phrase, as `find_whys` in muser/card.py: at the start of a word, Conner's own words first, then the newest. */
+async function byWhy(env, text) {
+  const asked = words(text).filter(w => !SMALL.has(w)).map(w => w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
+  if (!asked.length) return new Map();
+  const best = new Map(), better = (a, b) => (b.provenance === 'conner') - (a.provenance === 'conner') || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  const look = (id, note) => {
+    const has = note.text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
+    if (asked.every(w => has.some(h => h.startsWith(w))) && !(best.has(id) && better(best.get(id), note) <= 0)) best.set(id, note);
+  };
+  const [pushed, given, boards] = (await env.DB.batch([
+    env.DB.prepare("SELECT i.image_id, i.whys FROM words JOIN images i ON i.n = words.rowid WHERE words MATCH ? AND i.whys != '[]' ORDER BY i.day DESC LIMIT ?").bind(asked.map(w => `"${w}"*`).join(' AND '), NOTE_POOL),
+    env.DB.prepare('SELECT c.image_id, c.why AS text, c.at, c.provenance FROM captures c JOIN images i ON i.image_id = c.image_id WHERE c.why IS NOT NULL'),     // given here
+    env.DB.prepare("SELECT body FROM boards WHERE origin = 'hosted' ORDER BY seq DESC LIMIT ?").bind(NOTE_POOL),
+  ])).map(r => r.results);
+  for (const r of pushed) for (const w of JSON.parse(r.whys)) look(r.image_id, { text: w.text, at: w.at ?? '', provenance: w.provenance });
+  for (const { image_id, ...w } of given) look(image_id, w);
+  for (const b of boards.map(r => JSON.parse(r.body))) for (const [i, t] of Object.entries(b.why_notes ?? {})) look(i, { text: t, at: b.created_at, provenance: b.actor === 'conner' ? 'conner' : 'agent' });
+  return new Map([...best].sort((a, b) => better(a[1], b[1]) || (a[0] < b[0] ? 1 : -1)));
+}
+
 const floats = data => [...new Float32Array(data.buffer)];
 
 async function neighbours(env, vector) {
@@ -110,7 +132,7 @@ export async function findAncestors(env, origin, req) {
   if (!m.index_version) return { ...answer, status: 'not_yet_indexed', message: 'nothing has been pushed here yet; run `muser sync-hosted` on the Mac' };
   const skip = await excluded(env, req.context?.trim(), req.exclude ?? 'rejected');
 
-  let order, score = new Map(), seedId = null, seedRow = null, asked = [], words_only = false;
+  let order, score = new Map(), seedId = null, seedRow = null, asked = [], words_only = false, noted = new Map(), reach;
   if (kind === 'text') {
     // his notes and the captions, by word. Not the search by meaning: that needs the encoder on the Mac.
     answer.seed.text = req.text; asked = words(req.text);
@@ -133,6 +155,13 @@ export async function findAncestors(env, origin, req) {
     }
     ({ order, score } = await neighbours(env, v.values));
   }
+  reach = order.length;
+  if (kind === 'text') {                 // in front, but at most half of the answer: the search itself is never pushed out
+    noted = await byWhy(env, req.text);
+    const front = [...noted.keys()].filter(i => !skip.has(i)).slice(0, Math.ceil(k / 2));
+    noted = new Map(front.map(i => [i, noted.get(i)]));
+    order = [...front, ...order.filter(i => !noted.has(i))];
+  }
   const rows = new Map((await rowsFor(env, 'SELECT * FROM images WHERE image_id IN (??)', [...order, ...(seedId ? [seedId] : [])])).map(r => [r.image_id, r]));
   seedRow = rows.get(seedId);
   // a vector whose row is gone is a delete still under way: leave it out
@@ -150,7 +179,7 @@ export async function findAncestors(env, origin, req) {
     const first = whys.find(w => w.provenance === 'conner') ?? whys[0], u = use.get(r.image_id), s = score.get(r.image_id);
     const match = asked.filter(w => words(whys.map(x => x.text).join(' ')).includes(w)), same = !!r.cluster && r.cluster === seedRow?.cluster;
     answer.results.push({
-      image_id: r.image_id, score: s ?? null, folder: r.folder, file_date: r.day, width: r.width, height: r.height, junk: r.junk, aesthetic: r.aesthetic,
+      image_id: r.image_id, ...(noted.has(r.image_id) ? { found_by: 'why', found_why: noted.get(r.image_id) } : {}), score: s ?? null, folder: r.folder, file_date: r.day, width: r.width, height: r.height, junk: r.junk, aesthetic: r.aesthetic,
       caption: r.caption ? { text: r.caption, provenance: 'derived' } : null, why: whys,
       thumb_url: has.has(r.image_id) ? `${origin}/thumb/${r.image_id}?until=${until}&sig=${await sign(env, r.image_id, until)}` : null,
       original_url: r.drive_file_id ? `https://drive.google.com/open?id=${encodeURIComponent(r.drive_file_id)}` : null,
@@ -158,7 +187,7 @@ export async function findAncestors(env, origin, req) {
         why: first?.text ?? null, why_by: first?.provenance ?? null, why_at: first?.at?.slice(0, 10) ?? null,
         inferred: first ? null : `inference: no why was saved. File dated ${r.day}, in ${r.folder}`, from: r.folder, date: r.day,
         source: r.source_url ? { source_url: r.source_url, platform: r.platform } : null,
-        now: [s != null && `close to the seed (${s.toFixed(2)})`, match.length && `the note says ${match.map(w => `"${w}"`).join(', ')}`,
+        now: [noted.has(r.image_id) ? 'found by the words of its note' : s != null && `close to the seed (${s.toFixed(2)})`, match.length && `the note says ${match.map(w => `"${w}"`).join(', ')}`,
           same && `same group as the seed (${r.cluster})`, u ? `last shown ${u.last.slice(0, 10)}` : 'not shown before'].filter(Boolean).join('; '),
         tie: b ? `on the board "${b.title || b.context_id}" (${b.created_at.slice(0, 10)})` : u?.used_in ? `used in ${u.used_in}` : r.cluster ? `in the group ${r.cluster}` : null,
       },
@@ -166,7 +195,7 @@ export async function findAncestors(env, origin, req) {
   }
   answer.left_out = left;
   // fewer than asked while the neighbour list was full: there may be more further out that this copy cannot reach
-  if (taken.length < k && order.length === POOL) answer.pool_exhausted = true;
+  if (taken.length < k && reach === POOL) answer.pool_exhausted = true;
   answer.status = !taken.length ? 'empty' : words_only ? 'degraded_text' : 'ok';
   if (answer.status === 'empty' && words_only) answer.degraded = 'text';
   return answer;

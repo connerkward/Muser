@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 
@@ -102,3 +103,35 @@ def test_the_record_says_where_the_name_stood(wiki, tmp_path, monkeypatch):
 
 def test_no_whys_no_links(wiki):
     assert links([], Names()) == []
+
+
+def _git(at, *cmd):
+    subprocess.run(["git", "-C", str(at), "-c", "user.name=t", "-c", "user.email=t@t.invalid", *cmd], check=True, capture_output=True)
+
+
+def test_the_wiki_is_pulled_before_the_records_are_made(tmp_path, monkeypatch, capfd):
+    origin, here = tmp_path / "origin", tmp_path / "here"
+    (origin / "projects/central").mkdir(parents=True)
+    _git(origin, "init", "-q")
+    (origin / "projects/central/old.md").write_text("# The first page of all\n")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-qm", "1")
+    _git(tmp_path, "clone", "-q", str(origin), str(here))
+    (origin / "projects/central/new.md").write_text("# The lamp over the stairs\n")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-qm", "2")
+    monkeypatch.setenv("MUSER_WIKI", str(here))
+    root, img = tmp_path / "home", _img(tmp_path / "a.png", 9)
+    Whys(root).add(identify(img), "like The lamp over the stairs", "conner")
+    out = root / "records.jsonl"
+    records.write_records([img], "m", out, root)
+    assert json.loads(out.read_text())["wiki_refs"] == ["projects/central/new.md"] and "wiki: up to date" in capfd.readouterr().err
+
+    _git(origin, "commit", "-q", "--amend", "-m", "other history")         # cannot be fast-forwarded: told, and it goes on
+    _git(here, "commit", "-q", "--allow-empty", "-m", "local")
+    records.write_records([img], "m", out, root)
+    said = capfd.readouterr().err
+    assert "FAILED" in said and "newer notes are not linked" in said and json.loads(out.read_text())["wiki_refs"]
+    monkeypatch.setenv("MUSER_WIKI", str(tmp_path / "home"))               # a plain folder: nothing to pull, nothing to say
+    records.write_records([img], "m", out, root)
+    assert "wiki:" not in capfd.readouterr().err

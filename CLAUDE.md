@@ -95,6 +95,9 @@ See `REQUIREMENTS.md` for scope/decisions.
   rebuild reads only changed files (`image_ids.json`, a cache that also finds an image by its id), refreshes derived fields and never changes an earlier why. `muser export-replica R --out X --vectors V` leaves
   out any content that was ever under `proj-securestore`. `card.py` = the short form on each `/api/ancestors` result
   (why, from, why now, strongest tie); without a why it says `inference: …`, never a made-up why.
+- **Found by its note** (CEN-75, `card.find_whys`, `_why_search` in service.py): a text query first gives the images where one why or board note has every
+  word of it (start of a word, Conner's own first), marked `found_by: "why"` + `found_why`; at most half of `k` and 24. In `/api/search`, `/api/ancestors`,
+  both MCP servers, the CLI and `hosted/` (`byWhy` in core.js, the same rule: change both).
 - `muser/ocr.py` — **text inside images** (CEN-79): macOS Vision, or `tesseract`; `~/.muser/ocr.json`. New saves are read by themselves, the whole library only
   by `muser ocr` (hours). Find by it: `muser ocr "words"`, the search box with the words in quotes, MCP `find_text`, `GET /api/ocr?q=`; also in the record and on the image page. Never `proj-securestore`, never sent to `hosted/`.
 - **The image page's "why"** (CEN-79, `app.html` `whyHtml`): notes, source, boards and use from `/api/image-detail`; a typed note goes to `/api/capture`
@@ -103,6 +106,7 @@ See `REQUIREMENTS.md` for scope/decisions.
   (wiki path or link, note id, title of four words or more; a shorter title only in `[[ ]]` or, from two words, in quotes). A name that fits
   more than one links nothing; likeness never links. `note_ids`, `wiki_refs`, and in `links` where each name stood. Worked out again on every
   `muser records` and `/api/record` from the wiki checkout (`MUSER_WIKI`, default `~/dev/wikis/wikis`); without that folder earlier links stay.
+  `muser records` and `muser publish` first run `git pull --ff-only` there and say on stderr how it went; a failed pull stops nothing.
 - `muser/source.py` — **where a file was downloaded from** (CEN-79): macOS's `kMDItemWhereFroms`, cleaned of logins and keys, into the record
   (`source_url`, `source_image_url`, `platform`, and `drive_file_id` from Google Drive's own attribute; `harvested`) and the card. Files that lost the attribute keep what an earlier `muser records` read.
 - `hosted/` + `muser/hosted.py` — **the hosted copy** (CEN-76, not deployed): Cloudflare Worker (plain JS, D1 + Vectorize; agents reach it through the llm-wiki MCP as `muser_*` tools, only the Mac has a token)

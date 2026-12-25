@@ -522,8 +522,9 @@ class MuserIndex:
 
     def search(
         self, model: str, query_vec: np.ndarray, k: int = 12,
-        folder: str | None = None, meta: MetaFilter | None = None,
+        folder: str | None = None, meta: MetaFilter | None = None, only: Sequence[str] | None = None,
     ) -> list[tuple[str, float]]:
+        """`only`: rank just these paths."""
         t = self._open(model)
         if t is None:
             return []
@@ -542,6 +543,8 @@ class MuserIndex:
             clauses.append(fw)
         if (mw := self._metadata_where(meta)):
             clauses.append(mw)
+        if only is not None:
+            clauses.append("path IN (" + ",".join("'" + p.replace("'", "''") + "'" for p in only) + ")")
         if clauses:
             q = q.where(" AND ".join(clauses), prefilter=True)
         rows = q.limit(k).to_list()

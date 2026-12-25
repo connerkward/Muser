@@ -31,6 +31,24 @@ def all_whys(whys: dict[str, list[dict]], boards: list[dict]) -> dict[str, list[
     return out
 
 
+def find_whys(query: str, whys: dict[str, list[dict]], without: list[str] = ()) -> list[tuple[str, dict]]:
+    """[(image_id, the note)] where one note has every word of the query, at the start of a word; Conner's own words first, then the newest.
+    Small words do not count. A note that also has all the words of a phrase in `without` is left out. `whys`: from `all_whys`."""
+    def terms(text):
+        return [w.removesuffix("s") if len(w) > 3 else w for w in re.findall(r"\w+", text.casefold())
+                if (len(w) > 2 or not w.isascii()) and w not in _SMALL]
+
+    def has(ws, note):
+        return bool(ws) and all(re.search((r"(?<!\w)" if w.isascii() else "") + re.escape(w), note) for w in ws)   # Chinese has no gaps
+    asked, no = terms(query), [terms(t) for t in without]
+    found = []
+    for i, ws in whys.items():
+        hits = [w for w in ws if has(asked, w["text"].casefold()) and not any(has(n, w["text"].casefold()) for n in no)]
+        if hits:
+            found.append((i, max(hits, key=lambda w: (w["provenance"] == "conner", w["at"]))))
+    return sorted(found, key=lambda x: (x[1]["provenance"] == "conner", x[1]["at"], x[0]), reverse=True)
+
+
 def use_history(events: list[dict]) -> dict[str, dict]:
     """{image_id: {seen, used, rejected, last_surfaced, used_in, rejected_in}} from the feedback events."""
     out: dict[str, dict] = {}
@@ -70,7 +88,7 @@ def card(r: dict, *, whys: list[dict], boards: list[dict], use: dict | None, day
             f", with {n} other{'s' if n > 1 else ''} that day" if n > 0 else "")
     match = sorted(_words(seed_text) & set().union(*(_words(w["text"]) for w in whys))) if seed_text and whys else []
     same = bool(cluster) and cluster == seed_cluster
-    now = [f"close to the seed ({r['score']:.2f})"]
+    now = ["found by the words of its note" if r.get("found_by") == "why" else f"close to the seed ({r['score']:.2f})"]
     if match:
         now.append("the note says " + ", ".join(f'"{w}"' for w in match))
     if same:

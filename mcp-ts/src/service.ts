@@ -36,6 +36,9 @@ export interface SearchHit {
   aesthetic?: number;
   /** GRIP AI-generated likelihood, 0–100 (present once the aidet facet is scored). */
   ai_pct?: number;
+  /** Set when the words of the query stand in its saved why or a board note, not by likeness; `found_why` is that note. */
+  found_by?: "why";
+  found_why?: { text: string; at: string; provenance: string; board_id: string | null };
 }
 /** Pseudo-relevance-feedback chip the service returns alongside results:
  *  a cluster label common to the top hits ("you might also try"). */

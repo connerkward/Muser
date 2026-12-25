@@ -30,6 +30,9 @@ export interface Hit {
   aesthetic_v25?: number;
   hps_v21?: number;
   aesthetic?: number;
+  /** Found by the words of its saved why or board note (muser/card.py find_whys), and that note. */
+  found_by?: "why";
+  found_why?: { text: string; provenance: string };
   /** On a board: why this image was picked. */
   why?: string | null;
   /** An ancestor's card (muser/card.py): why it was saved, from where, why it shows now, what it connects to. */
@@ -507,7 +510,7 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
   let isBoard = false;
 
   const blendKey = (h: Hit): number =>
-    BLEND_METRICS.reduce((sum, m) => {
+    h.found_by === "why" ? 100 : BLEND_METRICS.reduce((sum, m) => {
       const w = blend.enabled[m.id] ? blend.shares[m.id] ?? 0 : 0;
       if (w <= 0) return sum;
       const v = h[m.field];
@@ -797,6 +800,11 @@ export function createGallery(handlers: GalleryHandlers): Gallery {
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.append(Object.assign(document.createElement("div"), { className: "name", textContent: name }));
+      if (hit.found_why && !hit.card) {
+        const w = hit.found_why;
+        const textContent = w.provenance === "conner" ? `Found by its note: “${w.text}”` : `Found by an agent's note: ${w.text}`;
+        meta.append(Object.assign(document.createElement("div"), { className: "why", textContent }));
+      }
       if (hit.why) {
         meta.append(Object.assign(document.createElement("div"), { className: "why", textContent: hit.why }));
       }

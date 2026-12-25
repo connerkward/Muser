@@ -139,7 +139,8 @@ def search_images(query: str, k: int = 24, folder: str | None = None,
 
     Finds images matching a natural-language description (e.g. "a diagram",
     "person on a snowy mountain") using the warm embedding model in the Muser
-    service. Returns a ranked text list (path, name, score 0-1) followed by a
+    service. Images whose saved why or board note has all the words of the query
+    come first and say so ("found by its note"). Returns a ranked text list (path, name, score 0-1) followed by a
     base64 JPEG thumbnail of each hit, so the host can render a result gallery.
 
     Args:
@@ -172,6 +173,8 @@ def search_images(query: str, k: int = 24, folder: str | None = None,
     content: list = []
     for i, h in enumerate(results, 1):
         lines.append(f'{i}. {h["name"]}  —  {h["score"]:.3f}\n   {h["path"]}')
+        if w := h.get("found_why"):
+            lines.append(f'   found by its note ({w["provenance"]}, {w["at"][:10]}): {w["text"]}')
     content.append("\n".join(lines))
 
     if context:

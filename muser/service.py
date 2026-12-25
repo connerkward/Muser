@@ -2125,6 +2125,58 @@ def create_app(model: str = DEFAULT_MODEL):
                 raise HTTPException(422, f"saved, but it could not be indexed: {path}")
         return {"image_id": found["image_id"], "path": path, "why": _ingest.whys.all().get(found["image_id"], [])}
 
+    # ---- Found by its note (CEN-75, card.find_whys) --------------------------
+    def _why_search(text: str, k: int, without=()):
+        """first(results, n, qv, ...) → `results` with the images whose why or board note has the words of `text` put in front,
+        each with `found_by: "why"` and the note. At most half of k, and 24, so that the search by likeness is never pushed out;
+        from k = 47 on that number stays the same, so the next pages of the web grid do not shift."""
+        rows, boards = _ingest.whys.all(), _feedback.list_boards()
+        paths: dict[str, dict] = {}
+        found = card.find_whys(text, card.all_whys(rows, boards), without)[:200]      # far more than are shown; some may be gone
+        if found:
+            sizes = state.index.sizes(state.model_name)
+            files: dict[str, list[dict]] = {}
+            for i, _ in found:
+                files[i] = [*rows.get(i, []), *(b["files"].get(i, {}) for b in boards)]
+            by_size: dict[int, list[str]] = {}
+            want = {f.get("size") for fs in files.values() for f in fs}
+            for p, n in sizes.items():
+                if n in want:
+                    by_size.setdefault(n, []).append(p)
+            for i, w in found:                       # the note is on the content: find where that is now
+                if len(paths) == min(24, (k + 1) // 2):
+                    break
+                for p in dict.fromkeys([*(f["path"] for f in files[i] if f.get("path") in sizes),
+                                        *(p for f in files[i] for p in by_size.get(f.get("size"), []))]):
+                    try:
+                        if not ancestors.private(p) and not _hidden(p) and _identify(p)["image_id"] == i:
+                            paths[p] = w
+                            break
+                    except OSError:
+                        continue
+
+        def first(results, n, qv, folder=None, meta=None, ai_min=0, ai_max=100, sort=None):
+            if not paths:
+                return results
+            near = dict(state.index.search(state.model_name, qv, k=len(paths), folder=folder, meta=meta, only=list(paths)))
+            hits = _postprocess([{"path": p, "name": os.path.basename(p), "score": round(near[p], 4), "dupes": [p], "dupe_count": 1}
+                                 for p in paths if p in near], len(paths), ai_min=ai_min, ai_max=ai_max)
+            for h in hits:
+                h.update(found_by="why", found_why=paths[h["path"]])
+            by_path, rest = {h["path"]: h for h in hits}, []
+            for r in results:
+                same = [by_path[p] for p in {r["path"], *(r.get("dupes") or [])} if p in by_path]
+                for h in same:                       # it takes its copies along
+                    h["dupes"] = [h["path"], *(p for p in r.get("dupes") or [] if p != h["path"])]
+                    h["dupe_count"] = len(h["dupes"])
+                if not same:
+                    rest.append(r)
+            out = hits + rest
+            if sort in ("ai", "ai_asc"):             # asked for an order: then that one, for all
+                out.sort(key=lambda r: (_ai_pct(r) if _ai_pct(r) is not None else -1), reverse=(sort == "ai"))
+            return out[:n]
+        return first
+
     # ---- Seed to ancestors (CEN-74, muser/ancestors.py) ----------------------
     def _find_image(image_id: str) -> str | None:
         """Path of a stored image. Ids are hashes of the bytes: one that neither an event nor `muser records` knows means reading files."""
@@ -2181,8 +2233,9 @@ def create_app(model: str = DEFAULT_MODEL):
             if tmp:
                 os.unlink(tmp)
         nsfw = _refresh_scores_cache()["nsfw"]
+        by_why = _why_search(req.text, req.k) if kind == "text" else lambda results, *_: results
         taken, left = ancestors.gather(
-            lambda n: _in_context(req.context, req.exclude, n, lambda m: _run_search(qv, m, True, "embed", req.folder)),
+            lambda n: _in_context(req.context, req.exclude, n, lambda m: by_why(_run_search(qv, m, True, "embed", req.folder), m, qv, req.folder)),
             req.k, _identify, seed_id=seed_id, nsfw=nsfw.__contains__, allow_nsfw=req.allow_nsfw,
             max_junk=req.max_junk, min_aesthetic=req.min_aesthetic)
         caps, boards = _load_captions(), _feedback.list_boards()
@@ -2269,18 +2322,21 @@ def create_app(model: str = DEFAULT_MODEL):
             _DEMO_REQ.set(True)
             negs.append(("woman", 1.0))
             negs.append(("girl", 1.0))
+        band = dict(ai_min=ai_min, ai_max=ai_max, sort=sort)
+        by_why = _why_search(" ".join(t for t, _ in pos), k, [t for t, _ in negs])
         if match == "all" and len(pos) >= 2:
             # Match-all (intersection): each concept must be strongly present.
-            results = _in_context(context, exclude, k, lambda n: _search_match_all(
-                pos, negs, n, folder, meta, neg_strength, ai_min, ai_max, sort))
+            qv = _blend_vector(emb, pos, negs, neg_strength)      # only for the score of what a note found
+            results = _in_context(context, exclude, k, lambda n: by_why(_search_match_all(
+                pos, negs, n, folder, meta, neg_strength, ai_min, ai_max, sort), n, qv, folder, meta, **band))
         else:
             # Blend (default): weighted sum of positive concept vectors − negatives.
             if len(pos) == 1 and not negs and pos[0][1] == 1.0:
                 qv = emb.embed_queries([pos[0][0]])[0]   # plain single-vector fast path
             else:
                 qv = _blend_vector(emb, pos, negs, neg_strength)
-            results = _in_context(context, exclude, k, lambda n: _run_search(
-                qv, n, dedup, method, folder, meta=meta, ai_min=ai_min, ai_max=ai_max, sort=sort))
+            results = _in_context(context, exclude, k, lambda n: by_why(_run_search(
+                qv, n, dedup, method, folder, meta=meta, **band), n, qv, folder, meta, **band))
         refinements = _refinements([r["path"] for r in results], q)
         _warm_thumbs([r["path"] for r in results], size=tsize)  # parallel pre-warm
         return {"query": q, "model": state.model_name, "results": results,

@@ -178,3 +178,21 @@ test('an image or a why given here waits for the Mac, and only the Mac can fetch
   await h.call('pushes', 'POST', '/push/delete', { ids: [id(1)] });
   assert.equal(h.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM captures').get().n, 0);
 });
+
+test('a phrase finds an image by its why or board note, first and marked', async () => {
+  const say = (text, provenance = 'agent', at = '2026-12-01') => [{ text, at, provenance }];
+  const h = await hosted(12, i => ({ 7: { whys: say('low timber ceilings') }, 8: { whys: say('Timber, the ceiling', 'conner', '2026-11-01') }, 9: { caption: 'a timber ceiling' }, 5: { whys: say('a timber boat') } }[i] ?? {}));
+  const seek = async more => (await h.seek({ text: 'the timber ceiling', k: 6, ...more })).body.results;
+  let r = await seek();                                                       // by words only
+  assert.deepEqual(r.slice(0, 2).map(x => [x.image_id, x.found_by, x.found_why.text]), [[id(8), 'why', 'Timber, the ceiling'], [id(7), 'why', 'low timber ceilings']]);
+  assert.ok(r.slice(2).every(x => !x.found_by) && r.some(x => x.image_id === id(9)) && new Set(r.map(x => x.image_id)).size === r.length);
+  await h.call('pushes', 'POST', '/push/phrases', { model: 'm', phrases: [{ phrase: 'the timber ceiling', vector: vec(0) }] });
+  r = await seek();                                                           // and by meaning
+  assert.deepEqual(r.map(x => x.image_id), [8, 7, 0, 1, 2, 3].map(id)); assert.match(r[0].card.now, /^found by the words of its note/);
+  assert.deepEqual((await seek({ k: 2 })).map(x => x.image_id), [id(8), id(0)]);       // at most half of the answer
+  await h.call('reads', 'POST', '/api/capture', { image_id: id(10), why: 'ceiling of old timber', why_by: 'conner' });
+  await h.call('reads', 'POST', '/api/boards', { context: 'hall', images: [{ image_id: id(11), why: 'timber on the ceiling' }] });
+  assert.deepEqual((await seek({ k: 8 })).slice(0, 4).map(x => x.image_id), [10, 8, 11, 7].map(id));    // given here a moment ago
+  await h.call('reads', 'POST', '/api/feedback', { context: 'hall', kind: 'rejected', image_ids: [id(10)] });
+  assert.equal((await seek({ context: 'hall' }))[0].image_id, id(8));
+});
